@@ -1,5 +1,5 @@
 import styles from "./ResultsView.module.css";
-import { roleEmoji, roleEmojiLabel } from "../model/roleEmoji";
+import { CharacterArt, characterColor } from "./CharacterArt";
 import type { SerializableWorld, SolveSummary } from "../worker/protocol";
 
 interface Props {
@@ -70,18 +70,20 @@ export function ResultsView({ summary, worlds, players, error, busy = false, lim
             {players.map((player) => {
               const actual = w.actual.find(([p]) => p === player)?.[1];
               const apparent = w.apparent.find(([p]) => p === player)?.[1];
-              const isLying = actual !== undefined && apparent !== undefined && actual !== apparent;
-              const actualLabel = roleEmojiLabel(actual);
-              const apparentLabel = roleEmojiLabel(apparent);
+              const differs = actual !== undefined && apparent !== undefined && actual !== apparent;
+              const actualLabel = actual ?? "Unknown";
               return (
-                <div
+                <button
+                  type="button"
                   key={player}
-                  className={`solution-token${isLying ? " lying" : ""}`}
-                  title={isLying ? `Actual: ${actualLabel}; Claimed: ${apparentLabel}` : actualLabel}
-                  aria-label={`${player}: ${actual ?? "Unknown"}${isLying ? `, claimed ${apparent}` : ""}`}
+                  className={`solution-token${differs ? " differs" : ""}`}
+                  data-info
+                  data-ability={actual}
+                  data-hint={differs ? `${player} claimed ${apparent}.` : player}
+                  aria-label={`${player}: ${actual ?? "Unknown"}${differs ? `, claimed ${apparent}` : ""}`}
                 >
-                  <span className="solution-role" aria-hidden="true">
-                    {roleEmoji(actual) ?? "?"}
+                  <span className="solution-role" data-color={characterColor(actual)} aria-hidden="true">
+                    <CharacterArt role={actual} />
                   </span>
                   <strong>{player}</strong>
                   <small>{actualLabel}</small>
@@ -89,7 +91,7 @@ export function ResultsView({ summary, worlds, players, error, busy = false, lim
                     {w.poisoned.includes(player) && <span>Poisoned</span>}
                     {w.drunk.includes(player) && <span>Drunk</span>}
                   </span>
-                </div>
+                </button>
               );
             })}
           </div>

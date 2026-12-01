@@ -1,7 +1,8 @@
+import { openBlank, showSection } from "./editor-helpers";
 import { expect, test } from "@playwright/test";
 
 test("reorders seats by dragging one player token onto another", async ({ page }) => {
-  await page.goto("/");
+  await openBlank(page);
   await page.getByRole("button", { name: "Seating chart", exact: true }).click();
 
   const firstSeat = page.getByRole("button", { name: /Seat 1: Player 1\./ });
@@ -10,16 +11,16 @@ test("reorders seats by dragging one player token onto another", async ({ page }
   await expect(firstSeat).toBeVisible();
   await expect(thirdSeat).toBeVisible();
 
-  const { start, end } = await page.evaluate(() => {
+  const { start, middle, end } = await page.evaluate(() => {
     const seats = [...document.querySelectorAll<HTMLElement>(".seating-chart .seat-button")].slice(0, 3);
     if (seats.length !== 3) throw new Error("Desktop drag targets must be visible");
     const centers = seats.map((seat) => {
       const rect = seat.getBoundingClientRect();
       return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     });
-    return { start: centers[0], end: centers[2] };
+    return { start: centers[0], middle: centers[1], end: centers[2] };
   });
-  if (start === undefined || end === undefined) throw new Error("Desktop drag targets must be visible");
+  if (!start || !middle || !end) throw new Error("Desktop drag targets must be visible");
 
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
@@ -32,25 +33,19 @@ test("reorders seats by dragging one player token onto another", async ({ page }
   await expect(chart.locator(".seat-drop-placeholder")).toBeVisible();
   await expect
     .poll(() =>
-      page.evaluate(() => {
-        const chart = document.querySelector<HTMLElement>(".seating-chart");
-        const second = chart?.querySelector<HTMLElement>('[data-seat-index="1"]')?.getBoundingClientRect();
-        const third = chart?.querySelector<HTMLElement>('[data-seat-index="2"]')?.getBoundingClientRect();
-        const placeholder = chart?.querySelector<HTMLElement>(".seat-drop-placeholder")?.getBoundingClientRect();
-        const chartRect = chart?.getBoundingClientRect();
-        if (second === undefined || third === undefined || placeholder === undefined || chartRect === undefined)
-          return false;
-        const seatCenter = (index: number) => {
-          const angle = (-90 - 180 / 7 + (index * 360) / 7) * (Math.PI / 180);
-          return {
-            x: chartRect.x + chartRect.width * (0.5 + Math.cos(angle) * 0.22),
-            y: chartRect.y + chartRect.height * (0.46 + Math.sin(angle) * 0.34),
-          };
-        };
-        const closeTo = (rect: DOMRect, point: { x: number; y: number }) =>
-          Math.abs(rect.x + rect.width / 2 - point.x) < 2 && Math.abs(rect.y + rect.height / 2 - point.y) < 2;
-        return closeTo(second, seatCenter(0)) && closeTo(third, seatCenter(1)) && closeTo(placeholder, seatCenter(2));
-      }),
+      page.evaluate(
+        ({ start, middle, end }) => {
+          const chart = document.querySelector<HTMLElement>(".seating-chart");
+          const second = chart?.querySelector<HTMLElement>('[data-seat-index="1"]')?.getBoundingClientRect();
+          const third = chart?.querySelector<HTMLElement>('[data-seat-index="2"]')?.getBoundingClientRect();
+          const placeholder = chart?.querySelector<HTMLElement>(".seat-drop-placeholder")?.getBoundingClientRect();
+          if (!second || !third || !placeholder) return false;
+          const closeTo = (rect: DOMRect, point: { x: number; y: number }) =>
+            Math.abs(rect.x + rect.width / 2 - point.x) < 2 && Math.abs(rect.y + rect.height / 2 - point.y) < 2;
+          return closeTo(second, start) && closeTo(third, middle) && closeTo(placeholder, end);
+        },
+        { start, middle, end },
+      ),
     )
     .toBe(true);
   await page.mouse.move(end.x + 1, end.y + 1);
@@ -59,16 +54,17 @@ test("reorders seats by dragging one player token onto another", async ({ page }
   await expect(page.getByRole("button", { name: /Seat 1: Player 2\./ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Seat 2: Player 3\./ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Seat 3: Player 1\./ })).toBeVisible();
-  await expect(page.locator(".center-timeline").getByText("Player 1")).toBeVisible();
+  await expect(page.getByLabel("Player 3 name")).toHaveValue("Player 1");
   await expect(page.locator(".selected-player-panel")).toHaveCount(0);
 });
 
 test("animates and reorders the mobile roster with continuous handle drags", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
-  await page.goto("/");
-  await page.getByRole("button", { name: "Seating chart", exact: true }).click();
+  await openBlank(page);
+  await page.getByRole("button", { name: "Report list", exact: true }).click();
 
   const mobileList = page.locator(".mobile-player-list");
+  await page.getByRole("region", { name: "Town square" }).scrollIntoViewIfNeeded();
   const handle = page.getByRole("button", { name: "Reorder Player 1" });
   const target = page.getByRole("button", { name: /Player 3: Player 3\./ });
   await expect(handle).toBeVisible();
@@ -166,7 +162,7 @@ test("animates and reorders the mobile roster with continuous handle drags", asy
 });
 
 test("renames a seat inline after double-clicking it", async ({ page }) => {
-  await page.goto("/");
+  await openBlank(page);
   await page.getByRole("button", { name: "Seating chart", exact: true }).click();
 
   await page.getByRole("button", { name: /Seat 1: Player 1\./ }).dblclick();
@@ -180,21 +176,16 @@ test("renames a seat inline after double-clicking it", async ({ page }) => {
   await expect(page.locator(".selected-player-panel")).toHaveCount(0);
 });
 
-test("player count input does not retain a leading zero", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Seating chart", exact: true }).click();
-
-  const countInput = page.getByRole("spinbutton", { name: "Players" });
-  await countInput.fill("");
-  await countInput.press("0");
-  await countInput.press("9");
-
-  await expect(countInput).toHaveValue("9");
-  await expect(page.locator(".seat-button")).toHaveCount(9);
+test("changes the size of the circle from the player count", async ({ page }) => {
+  await openBlank(page);
+  const count = page.getByLabel("Player count");
+  await count.selectOption("9");
+  await expect(count).toHaveValue("9");
+  await expect(page.getByRole("button", { name: /^Seat \d+:/ })).toHaveCount(9);
 });
 
 test("removes a seat by dragging it to the trash zone", async ({ page }) => {
-  await page.goto("/");
+  await openBlank(page);
   await page.getByRole("button", { name: "Seating chart", exact: true }).click();
 
   const firstSeat = page.getByRole("button", { name: /Seat 1: Player 1\./ });
@@ -223,31 +214,32 @@ test("removes a seat by dragging it to the trash zone", async ({ page }) => {
 });
 
 test("adds and refines deaths from the timeline panel", async ({ page }) => {
-  await page.goto("/");
+  await openBlank(page);
   await page.getByRole("button", { name: "Seating chart", exact: true }).click();
 
+  await showSection(page, "Timeline");
   const timeline = page.getByLabel("Puzzle timeline");
   await expect(timeline).toBeVisible();
   await expect(timeline).toContainText("Add an execution, night death, or other public event.");
 
-  await timeline.getByRole("button", { name: "+ Add event" }).click();
+  await timeline.getByRole("button", { name: "Add event" }).click();
 
-  await expect(timeline).toContainText("D1 Execution");
+  await expect(timeline.getByRole("button", { name: /Day 1 Execution/ })).toBeVisible();
   await expect(timeline).toContainText("Player 1");
   await expect(page.getByRole("button", { name: /Seat 1: Player 1, executed/ })).toBeVisible();
 
   const details = page.locator(".timeline-event-details");
   await details.getByLabel("Cause").selectOption("slayerShot");
-  await expect(timeline).toContainText("D1 Slayer Shot");
+  await expect(timeline.getByRole("button", { name: /Day 1 Slayer Shot/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Seat 1: Player 1, died to a Slayer shot/ })).toBeVisible();
 
-  await timeline.getByRole("button", { name: "+ Add event" }).click();
+  await timeline.getByRole("button", { name: "Add event" }).click();
   await details.getByLabel("Cause").selectOption("nightDeath");
   await details.getByLabel("Player 2").check();
   await details.getByLabel("Player 3").check();
   await details.getByLabel("Player 1").uncheck();
 
-  await expect(timeline).toContainText("N2 Night Deaths");
+  await expect(timeline.getByRole("button", { name: /Night 2 Deaths/ })).toBeVisible();
   await expect(timeline).toContainText("Player 2 and Player 3");
   await expect(page.getByRole("button", { name: /Seat 2: Player 2, killed at night/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Seat 3: Player 3, killed at night/ })).toBeVisible();
@@ -255,8 +247,8 @@ test("adds and refines deaths from the timeline panel", async ({ page }) => {
 
 test("uses a quick event sheet instead of mobile timeline drop zones", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
-  await page.goto("/");
-  await page.getByRole("button", { name: "Seating chart", exact: true }).click();
+  await openBlank(page);
+  await page.getByRole("button", { name: "Report list", exact: true }).click();
 
   await expect(page.locator(".timeline-drop-zone")).toHaveCount(0);
   await page.getByRole("button", { name: "Add event for Player 2" }).click();
@@ -267,7 +259,7 @@ test("uses a quick event sheet instead of mobile timeline drop zones", async ({ 
   await dialog.getByLabel("Timing").selectOption("night_2");
   await dialog.getByRole("button", { name: "Add event" }).click();
 
-  await expect(page.getByLabel("Puzzle timeline")).toContainText("N2 Night Death");
+  await expect(page.getByLabel("Puzzle timeline").getByRole("button", { name: /Night 2 Death/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Edit event for Player 2" })).toHaveText("N2");
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth))

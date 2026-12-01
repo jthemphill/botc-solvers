@@ -1,3 +1,4 @@
+import { openBlank, loadExample, renamePuzzle, showSection, exportPuzzleDoc as exportDoc } from "./editor-helpers";
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import type { PuzzleDoc } from "../../src/schema/puzzleDoc";
@@ -7,14 +8,6 @@ const reference = JSON.parse(
 ) as PuzzleDoc;
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-
-async function exportDoc(page: Page): Promise<PuzzleDoc> {
-  const pending = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export JSON", exact: true }).click();
-  const path = await (await pending).path();
-  if (!path) throw new Error("The puzzle download is missing.");
-  return JSON.parse(readFileSync(path, "utf8"));
-}
 
 async function pasteRoster(page: Page, text: string) {
   await page.getByRole("button", { name: "Paste roster", exact: true }).click();
@@ -27,13 +20,12 @@ async function expectNoOverflow(page: Page) {
 }
 
 test("recreates the reference puzzle with inline reports and one hidden-role picker", async ({ page }) => {
-  await page.goto("/");
-  await page.getByLabel("Title", { exact: true }).fill(reference.title!);
+  await openBlank(page);
+  await renamePuzzle(page, reference.title!);
   await pasteRoster(page, reference.claims.map((claim) => `${claim.name} = ${claim.type}`).join("\n"));
-  await expect(
-    page.locator(".mobile-player-row").first().getByRole("region", { name: "Puzzle workbench" }),
-  ).toBeVisible();
+  await expect(page.locator(".roster-row").first().getByRole("region", { name: "Puzzle workbench" })).toBeVisible();
   await page.getByRole("button", { name: "Close claim editor" }).click();
+  await showSection(page, "Character script");
   await page.getByRole("button", { name: "Choose hidden roles" }).click();
   const picker = page.getByRole("dialog", { name: "Choose hidden roles" });
   await picker.getByRole("button", { name: "Minions", exact: true }).click();
@@ -46,7 +38,8 @@ test("recreates the reference puzzle with inline reports and one hidden-role pic
   await picker.getByRole("button", { name: "Outsiders", exact: true }).click();
   await picker.getByRole("checkbox", { name: "Drunk", exact: true }).check();
   await picker.getByRole("button", { name: "Close hidden role picker" }).click();
-  await page.getByRole("button", { name: /Player 1: Sula\./ }).click();
+  await showSection(page, "Players & claims");
+  await page.getByRole("button", { name: /Seat 1: Sula\./ }).click();
   const panel = page.locator("#claims-panel");
   await panel.getByLabel("Investigator minion role", { exact: true }).fill("Baron");
   await panel.getByRole("checkbox", { name: "You", exact: true }).check();
@@ -63,8 +56,9 @@ test("recreates the reference puzzle with inline reports and one hidden-role pic
   await panel.getByLabel("Shot player", { exact: true }).selectOption("Tom");
   await panel.getByLabel("Target died", { exact: true }).selectOption("yes");
   await page.getByRole("button", { name: "Close claim editor" }).click();
-  await expect(page.getByRole("button", { name: /Player 5: You\./ })).toBeFocused();
-  await expect(page.getByLabel("Puzzle timeline")).toContainText("D1 Slayer Shot");
+  await expect(page.getByRole("button", { name: "Edit claims for You" })).toBeFocused();
+  await showSection(page, "Timeline");
+  await expect(page.getByLabel("Puzzle timeline").getByRole("button", { name: /Day 1 Slayer Shot/ })).toBeVisible();
   await expectNoOverflow(page);
   const actual = await exportDoc(page);
   expect(actual.title).toBe(reference.title);
@@ -82,7 +76,7 @@ test("recreates the reference puzzle with inline reports and one hidden-role pic
 
 test("keeps report controls usable in a short viewport and preserves edits across breakpoints", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 480 });
-  await page.goto("/");
+  await openBlank(page);
   await pasteRoster(
     page,
     "Anna = Empath\nBen = Chef\nCara = Recluse\nDrew = Slayer\nEve = Librarian\nFinn = Investigator",
@@ -103,14 +97,13 @@ test("keeps report controls usable in a short viewport and preserves edits acros
   await expect(page.getByLabel("Clockwise seating chart")).toBeVisible();
   await expect(count).toHaveValue("1");
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator(".mobile-player-row").first().getByLabel("Count", { exact: true })).toHaveValue("1");
+  await expect(page.locator(".roster-row").first().getByLabel("Count", { exact: true })).toHaveValue("1");
   await page.getByRole("button", { name: "Close claim editor" }).click();
-  await expect(page.getByRole("button", { name: /Player 1: Anna\./ })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Edit claims for Anna" })).toBeFocused();
 });
 
 test("adds later reports in the same player card without changing the original report", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Roster", exact: true }).click();
+  await openBlank(page);
   await pasteRoster(
     page,
     "Anna = Empath\nBen = Chef\nCara = Recluse\nDrew = Slayer\nEve = Librarian\nFinn = Investigator",
@@ -122,8 +115,8 @@ test("adds later reports in the same player card without changing the original r
   await row.getByRole("button", { name: "+ Add claim", exact: true }).click();
   await row.getByLabel("Count", { exact: true }).last().fill("2");
   await row.getByLabel("Timing", { exact: true }).last().selectOption("night_2");
-  await row.getByLabel("Selected player name").fill("Ada");
-  await row.getByLabel("Selected player name").press("Tab");
+  await row.getByLabel("Player 1 name").fill("Ada");
+  await row.getByLabel("Player 1 name").press("Tab");
   await page.getByRole("button", { name: "Close claim editor" }).click();
   await expect(page.getByRole("button", { name: "Edit claims for Ada", exact: true })).toContainText("2 reports");
   const actual = await exportDoc(page);
@@ -137,7 +130,8 @@ test("adds later reports in the same player card without changing the original r
 test("keeps hidden role choices and locked roles safe in a short viewport", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 480 });
   await page.goto("/");
-  await page.getByLabel("Load example puzzle").selectOption("puzzle-03a-not-throwing-away-my-shot");
+  await loadExample(page, "puzzle-03a-not-throwing-away-my-shot");
+  await showSection(page, "Character script");
   await page.getByRole("button", { name: "Choose hidden roles" }).click();
   const picker = page.getByRole("dialog", { name: "Choose hidden roles" });
   await picker.getByLabel("Search hidden roles").fill("Baron");

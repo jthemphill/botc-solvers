@@ -15,6 +15,8 @@ import {
   selectPlayerClaims,
   setCustomConstraints,
   setTimeline,
+  showSection,
+  showSolutions,
 } from "./editor-helpers";
 
 for (const { name, script, claims } of CLAIM_EDITOR_CASES) {
@@ -44,6 +46,7 @@ for (const [layout, viewport] of [
       ],
     };
     await enterPuzzle(page, doc);
+    await showSolutions(page);
     const solutions = page.getByRole("region", { name: "Solutions", exact: true });
     const count = solutions.getByText("Satisfying worlds:").locator("strong");
     await expect(count).toHaveText("2");
@@ -70,15 +73,16 @@ for (const [layout, viewport] of [
 
     const exported = await exportPuzzleDoc(page);
     expect(comparableDoc(exported)).toEqual(comparableDoc({ ...doc, timeline }));
-    await page.getByRole("button", { name: "New Puzzle", exact: true }).click();
-    await expect(page.getByLabel("Title", { exact: true })).toHaveValue("Untitled puzzle");
+    await page.getByRole("button", { name: "New puzzle", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Untitled puzzle");
     await expect(count).toHaveCount(0);
     await page.locator('input[type="file"]').setInputFiles({
       name: "two-evil-neighbors.json",
       mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify(exported)),
     });
-    await expect(page.getByLabel("Title", { exact: true })).toHaveValue(doc.title!);
+    await showSolutions(page);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(doc.title!);
     await expect(count).toHaveText("2");
     expect(comparableDoc(await exportPuzzleDoc(page))).toEqual(comparableDoc(exported));
   });
@@ -205,6 +209,8 @@ test("edits advanced puzzle rules and constraints and recovers from invalid expr
     constraints: [{ expression: "Ben.initial_role == Imp" }],
   });
   const advanced = page.locator("details.advanced-puzzle-rules");
+  await advanced.locator("summary").click();
+  await showSolutions(page);
   await advanced.getByLabel("Atheist puzzle rules").check();
   expect((await exportPuzzleDoc(page)).setup).toBe("atheist");
   await advanced.getByLabel("Atheist puzzle rules").uncheck();
@@ -232,6 +238,7 @@ test("adds and removes hidden roles and protects roles used by puzzle facts", as
     claims: [{ type: "Chef", name: "Ada", count: 0 }],
   });
   expect((await exportPuzzleDoc(page)).script).toEqual(["Chef"]);
+  await showSection(page, "Character script");
   const hiddenRoles = page.getByLabel("Potential hidden roles", { exact: true });
   await page.getByLabel("Add hidden role").fill("Imp");
   const imp = hiddenRoles.getByRole("button", { name: /Imp/ });
@@ -241,6 +248,7 @@ test("adds and removes hidden roles and protects roles used by puzzle facts", as
   expect((await exportPuzzleDoc(page)).script).toEqual(["Chef"]);
   const doc = await exportPuzzleDoc(page);
   await setCustomConstraints(page, { ...doc, constraints: [{ expression: "Ben.initial_role == Imp" }] });
+  await showSection(page, "Character script");
   await expect(imp).toBeDisabled();
   expect((await exportPuzzleDoc(page)).script).toEqual(["Chef", "Imp"]);
 });
@@ -260,14 +268,14 @@ test("rejects an invalid import without losing edits and accepts a corrected fil
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify({ ...doc, players: "Ada" })),
   });
-  await expect(page.locator(".solve-panel .error")).toContainText("players");
+  await expect(page.getByRole("alert")).toContainText("players");
   expect(comparableDoc(await exportPuzzleDoc(page))).toEqual(comparableDoc(doc));
   await fileInput.setInputFiles({
     name: "puzzle.json",
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify({ ...doc, title: "Corrected import" })),
   });
-  await expect(page.getByLabel("Title", { exact: true })).toHaveValue("Corrected import");
-  await expect(page.locator(".solve-panel .error")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Corrected import");
+  await expect(page.getByRole("alert")).toHaveCount(0);
   expect(comparableDoc(await exportPuzzleDoc(page))).toEqual(comparableDoc({ ...doc, title: "Corrected import" }));
 });

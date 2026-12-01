@@ -1,7 +1,10 @@
 import styles from "./HiddenRolesEditor.module.css";
 import { useEffect, useMemo, useRef, useState, type Dispatch } from "react";
 import { ROLE_CLASSES } from "../model/roleRegistry";
-import { roleEmoji } from "../model/roleEmoji";
+import { LockKeyhole, Plus, X } from "lucide-react";
+import { CharacterArt, CharacterTag, characterColor } from "./CharacterArt";
+import { CharacterType } from "../model/core";
+import { STANDARD_SETUP_COUNTS } from "../model/setup";
 import type { PuzzleDoc } from "../schema/puzzleDoc";
 import type { PuzzleAction } from "../state/puzzleDoc";
 import { ALL_ROLE_NAMES, canonicalRoleName, protectedScriptRoles } from "../state/scriptRoles";
@@ -26,7 +29,12 @@ export function hiddenRoles(doc: PuzzleDoc): string[] {
   return sortedRoleNames(doc.script.filter((role) => !publicRoles.has(role)));
 }
 
+export function baseSetup(doc: PuzzleDoc) {
+  return doc.setup === "none" || doc.setup === "atheist" ? undefined : STANDARD_SETUP_COUNTS.get(doc.players.length);
+}
+
 export function HiddenRolesEditor({ doc, dispatch }: Props) {
+  const baseCounts = baseSetup(doc);
   const [addKey, setAddKey] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -61,32 +69,45 @@ export function HiddenRolesEditor({ doc, dispatch }: Props) {
   };
 
   return (
-    <section id="hidden-roles" className={`${styles.root} panel hidden-roles-editor`}>
-      <header className="panel-heading-row">
+    <section id="hidden-roles" className={`${styles.root} paper-card hidden-roles-editor`}>
+      <header className="section-heading">
         <div>
-          <h3>Potential hidden roles</h3>
-          <span>Claimed roles are included automatically.</span>
+          <span className="eyebrow">Character pool</span>
+          <h2>Character script</h2>
         </div>
-        <span className="panel-count">{roles.length}</span>
+        <button type="button" aria-label="Choose hidden roles" onClick={() => setPickerOpen(true)}>
+          <Plus size={14} aria-hidden="true" />
+          Choose roles
+        </button>
       </header>
+      <p className="lede">Include every character that could be in play.</p>
+      <h3>Claimed characters</h3>
+      <p>These characters are included automatically.</p>
+      <div className="hidden-role-chips">
+        {publicRoles.map((role) => (
+          <CharacterTag key={role} role={role} help />
+        ))}
+        {!publicRoles.length && <p className="palette-empty">Add a claim in the player roster.</p>}
+      </div>
 
+      <h3>Potential hidden roles</h3>
       <div className="hidden-role-chips" aria-label="Potential hidden roles">
         {roles.map((role) => {
           const locked = lockedRoleSet.has(role);
-          const characterType = ROLE_CLASSES.get(role)?.characterType;
           return (
             <button
               key={role}
+              data-color={characterColor(role)}
               type="button"
               className={`hidden-role-chip${locked ? " locked" : ""}`}
               onClick={() => removeRole(role)}
               disabled={locked}
-              title={locked ? "Used by claim details or a custom constraint" : `Remove ${role}`}
+              data-ability={role}
+              data-hint={locked ? "Used by a report or constraint." : "Select to remove this character."}
             >
-              <span aria-hidden="true">{roleEmoji(role) ?? "?"}</span>
+              <CharacterArt role={role} />
               <span>{role}</span>
-              {characterType !== undefined && <small>{characterType}</small>}
-              {!locked && <span aria-hidden="true">×</span>}
+              {locked ? <LockKeyhole size={12} aria-hidden="true" /> : <X size={13} aria-hidden="true" />}
             </button>
           );
         })}
@@ -105,9 +126,8 @@ export function HiddenRolesEditor({ doc, dispatch }: Props) {
           placeholder="Search roles"
         />
       </label>
-      <button className="choose-hidden-roles" type="button" onClick={() => setPickerOpen(true)}>
-        Choose hidden roles
-      </button>
+      <h3>{baseCounts ? "Base setup" : "Characters on the script"}</h3>
+      <SetupCountSummary setupCounts={baseCounts ?? countScriptRoles(doc.script)} />
       <dialog
         className="hidden-roles-dialog"
         ref={dialog}
@@ -162,7 +182,7 @@ export function HiddenRolesEditor({ doc, dispatch }: Props) {
                   : !category || ROLE_CLASSES.get(role)?.characterType === category),
             )
             .map((role) => (
-              <label key={role} className={roleSet.has(role) ? "chosen" : ""}>
+              <label key={role} data-ability={role} className={roleSet.has(role) ? "chosen" : ""}>
                 <input
                   type="checkbox"
                   aria-label={role}
@@ -171,7 +191,7 @@ export function HiddenRolesEditor({ doc, dispatch }: Props) {
                   onChange={(event) => (event.target.checked ? addRole(role) : removeRole(role))}
                 />
                 <span>
-                  {roleEmoji(role)} {role}
+                  <CharacterArt role={role} /> {role}
                 </span>
                 {lockedRoleSet.has(role) && <small>Used in a report</small>}
               </label>
@@ -181,4 +201,39 @@ export function HiddenRolesEditor({ doc, dispatch }: Props) {
       </dialog>
     </section>
   );
+}
+
+export function SetupCountSummary({ setupCounts }: { setupCounts: Record<CharacterType, number> }) {
+  return (
+    <div className="setup-counts" aria-label="Setup role counts">
+      <SetupCountPill label="Townsfolk" count={setupCounts.townsfolk} />
+      <SetupCountPill label="Outsider" count={setupCounts.outsider} />
+      <SetupCountPill label="Minion" count={setupCounts.minion} tone="evil" />
+      <SetupCountPill label="Demon" count={setupCounts.demon} tone="evil" />
+    </div>
+  );
+}
+
+function SetupCountPill({ label, count, tone = "good" }: { label: string; count: number; tone?: "good" | "evil" }) {
+  return (
+    <span className={`setup-count-pill ${tone}`} aria-label={`${count} ${label}`}>
+      <strong>{count}</strong>
+      {label}
+      {count !== 1 && label !== "Townsfolk" && "s"}
+    </span>
+  );
+}
+
+function countScriptRoles(script: readonly string[]): Record<CharacterType, number> {
+  const counts: Record<CharacterType, number> = {
+    [CharacterType.Townsfolk]: 0,
+    [CharacterType.Outsider]: 0,
+    [CharacterType.Minion]: 0,
+    [CharacterType.Demon]: 0,
+  };
+  for (const role of script) {
+    const characterType = ROLE_CLASSES.get(role)?.characterType;
+    if (characterType !== undefined) counts[characterType] += 1;
+  }
+  return counts;
 }

@@ -1,21 +1,22 @@
-import { type Claim, gainedAbilityClaim } from "../schema/puzzleDoc";
+import { type Claim, type TimelineEventDoc, type TimelineEventType, gainedAbilityClaim } from "../schema/puzzleDoc";
 import type { AstNode } from "../dsl/ast";
 import { lex } from "../dsl/lex";
 import { parse } from "../dsl/parse";
 
 export function claimSummary(claim: Claim): string {
+  const info = (claim.info ?? []).flatMap((report) => {
+    if (!report.expression?.trim()) return [];
+    const detail = statementSummary(report.expression.trim(), true);
+    const phase = report.timing && report.timing !== claim.timing ? ` (info for ${timingLabel(report.timing)})` : "";
+    return [[report.role, detail + phase].filter(Boolean).join(" · ")];
+  });
   const pings = (claim.nightwatchmanPings ?? []).map(
     (ping) => `${compactTimingLabel(ping.timing)}: learned ${ping.player} is the Nightwatchman.`,
   );
-  return [abilitySummary(claim), ...pings].join(" ");
+  return [abilitySummary(claim), ...info, ...pings].filter(Boolean).join(" ");
 }
 
 function abilitySummary(claim: Claim): string {
-  const customInfo = (claim.info ?? [])
-    .map((info) => info.expression?.trim())
-    .filter((text): text is string => Boolean(text));
-  if (customInfo.length > 0) return customInfo.map(artistInfoSummary).join("; ");
-
   switch (claim.type) {
     case "Assassin":
       return claim.target === undefined
@@ -24,7 +25,9 @@ function abilitySummary(claim: Claim): string {
     case "Acrobat":
       return acrobatSummary(claim);
     case "Chef":
-      return `${claim.count} adjacent evil pair${claim.count === 1 ? "" : "s"}`;
+      return claim.count === undefined
+        ? "No count reported"
+        : `${claim.count} adjacent evil pair${claim.count === 1 ? "" : "s"}`;
     case "Chambermaid":
       return chambermaidSummary(claim);
     case "Empath":
@@ -35,7 +38,7 @@ function abilitySummary(claim: Claim): string {
       return innkeeperSummary(claim);
     case "Goon":
       return (claim.alignments ?? []).length === 0
-        ? "I am the Goon"
+        ? ""
         : (claim.alignments ?? []).map((entry) => `${compactTimingLabel(entry.timing)}: ${entry.alignment}`).join("; ");
     case "Devil's Advocate":
       return nightlyChoiceSummary(claim.choices, "protected");
@@ -79,17 +82,19 @@ function abilitySummary(claim: Claim): string {
     case "Gambler":
       return gamblerSummary(claim);
     case "Seamstress":
-      return `${formatPair(claim.among)} are ${claim.aligned ? "same" : "different"}`;
+      return claim.aligned === undefined
+        ? "No alignment reported"
+        : `${formatPair(claim.among)} have ${claim.aligned ? "the same alignment" : "different alignments"}.`;
     case "Juggler":
       return jugglerSummary(claim);
     case "Dreamer":
       return `${claim.player || "Player"} is ${formatList(claim.roles)}`;
     case "Shugenja":
-      return `Evil is ${claim.evilDirection}`;
+      return `Nearest evil player is ${claim.evilDirection}`;
     case "Clockmaker":
       return claim.distance === undefined
         ? "No Clockmaker number"
-        : `Demon ${claim.distance} step${claim.distance === 1 ? "" : "s"} from Minion`;
+        : `Demon ${claim.distance} step${claim.distance === 1 ? "" : "s"} from nearest Minion`;
     case "Gossip":
       return gossipSummary(claim);
     case "Courtier":
@@ -129,7 +134,7 @@ function abilitySummary(claim: Claim): string {
         ? "No Ravenkeeper pick yet"
         : `${claim.player} is ${rolePhrase(claim.role, "unknown")}.`;
     case "Sage":
-      return `${formatList(claim.demonAmong ?? [])} is Demon`;
+      return claim.demonAmong?.length ? `${formatList(claim.demonAmong)} is the Demon` : "No names reported";
     case "Slayer": {
       const target = claim.target ?? "someone";
       const timing = claim.timing === undefined ? "that day" : sentenceTimingLabel(claim.timing);
@@ -166,9 +171,9 @@ function abilitySummary(claim: Claim): string {
       return `${nominator} nominated me on ${timing}.`;
     }
     case "Nightwatchman":
-      return nightwatchmanSummary(claim);
+      return nightwatchmanSummary(claim) + (claim.confirmedByChosen ? " Confirmed by the chosen player." : "");
     default:
-      return `I am the ${claim.type}${claim.alignment === undefined ? "" : ` (${claim.alignment})`}`;
+      return "";
   }
 }
 
@@ -182,24 +187,32 @@ function nightlyChoiceSummary(
   return entries.length === 0 ? "No choices" : entries.join("; ");
 }
 
-function artistInfoSummary(expression: string): string {
-  const readable = expression.replace(/`([^`]+)`/g, "$1").trim();
+function statementSummary(expression: string, learned = false): string {
   try {
-    const summary = artistInfoAstSummary(parse(lex(expression)));
-    if (summary !== undefined) return summary;
+    const node = parse(lex(expression));
+    if (learned && node.kind === "boollit") return `I learned that the answer was ${node.value ? "yes" : "no"}.`;
+    const summary = describeStatement(node);
+    if (summary !== undefined) return learned ? `I learned that ${summary}` : summary;
   } catch {
     // If the parser fails, show the expression as text.
   }
-
-  return `I learned: ${readable}.`;
+  return expression;
 }
 
-function artistInfoAstSummary(node: AstNode): string | undefined {
-  if (node.kind === "boollit" && !node.value) return "I learned that the answer was no.";
-
+function describeStatement(node: AstNode): string | undefined {
+  if (
+    node.kind === "multiplicity" &&
+    node.quantifier === "some" &&
+    node.set.kind === "join" &&
+    node.set.inverse &&
+    node.set.field === "initial_role" &&
+    node.set.left.kind === "path"
+  ) {
+    return `someone started as the ${node.set.left.root}.`;
+  }
   const registration = callArguments(node, "registers_as");
   if (registration?.length === 2) {
-    return `I learned that ${registration[0]} registered as the ${registration[1]}.`;
+    return `${registration[0]} registered as the ${registration[1]}.`;
   }
 
   if (node.kind === "quant") {
@@ -207,17 +220,15 @@ function artistInfoAstSummary(node: AstNode): string | undefined {
     const roleComparison = simpleComparisonFromAst(node.body);
     if (
       roleComparison?.player === node.variable &&
-      (roleComparison.field === "role" || roleComparison.field === "initial_role") &&
-      roleComparison.operator === "eq"
+      roleComparison.operator === "eq" &&
+      (node.quantifier === "some" || node.quantifier === "no")
     ) {
-      if (isPath(node.set, "players") && node.quantifier === "some") {
-        return `I learned that someone ${roleComparison.field === "initial_role" ? "started as" : "is"} the ${roleComparison.value}.`;
-      }
-      if (players !== undefined && (node.quantifier === "some" || node.quantifier === "no")) {
-        return node.quantifier === "no"
-          ? `I learned that none of ${formatList(players)} ${roleComparison.field === "initial_role" ? "started as" : "is"} the ${roleComparison.value}.`
-          : `I learned that one of ${formatList(players)} ${roleComparison.field === "initial_role" ? "started as" : "is"} the ${roleComparison.value}.`;
-      }
+      const subject = isPath(node.set, "players")
+        ? node.quantifier === "no"
+          ? "nobody"
+          : "someone"
+        : players && `${node.quantifier === "no" ? "none" : "at least one"} of ${formatAndList(players)}`;
+      if (subject) return learnedComparisonSummary(subject, roleComparison.field, "eq", roleComparison.value);
     }
 
     const poisoned = poisonedCall(node.body);
@@ -227,8 +238,8 @@ function artistInfoAstSummary(node: AstNode): string | undefined {
       (node.quantifier === "some" || node.quantifier === "no")
     ) {
       return node.quantifier === "no"
-        ? `I learned that none of ${formatList(players)} was poisoned on ${sentenceTimingLabel(poisoned.timing)}.`
-        : `I learned that ${formatList(players)} was poisoned on ${sentenceTimingLabel(poisoned.timing)}.`;
+        ? `none of ${formatList(players)} was poisoned on ${sentenceTimingLabel(poisoned.timing)}.`
+        : `${formatList(players)} was poisoned on ${sentenceTimingLabel(poisoned.timing)}.`;
     }
 
     const timedRole = callArguments(node.body, "role_at");
@@ -238,7 +249,7 @@ function artistInfoAstSummary(node: AstNode): string | undefined {
       timedRole?.length === 3 &&
       timedRole[0] === node.variable
     ) {
-      return `I learned that someone was the ${timedRole[1]} on ${sentenceTimingLabel(timedRole[2] ?? "")}.`;
+      return `someone was the ${timedRole[1]} on ${sentenceTimingLabel(timedRole[2] ?? "")}.`;
     }
   }
 
@@ -248,7 +259,7 @@ function artistInfoAstSummary(node: AstNode): string | undefined {
     const visible = poisoned as { readonly player: string; readonly timing: string }[];
     const timing = visible[0]?.timing;
     if (timing !== undefined && visible.every((entry) => entry.timing === timing)) {
-      return `I learned that ${formatList(visible.map((entry) => entry.player))} was poisoned on ${sentenceTimingLabel(timing)}.`;
+      return `${formatList(visible.map((entry) => entry.player))} was poisoned on ${sentenceTimingLabel(timing)}.`;
     }
   }
 
@@ -256,6 +267,9 @@ function artistInfoAstSummary(node: AstNode): string | undefined {
   if (comparisons.every((comparison) => comparison !== undefined)) {
     const visible = comparisons as SimpleComparison[];
     const first = visible[0];
+    if (first && visible.every((c) => c.player === first.player && c.field === first.field && c.operator === "eq")) {
+      return learnedComparisonSummary(first.player, first.field, "eq", formatList(visible.map((c) => c.value)));
+    }
     if (
       first !== undefined &&
       visible.every(
@@ -316,8 +330,8 @@ function learnedComparisonSummary(
 ): string {
   const article = field === "role" || field === "initial_role" ? "the" : /^[aeiou]/i.test(value) ? "an" : "a";
   if (field.startsWith("initial_"))
-    return `I learned that ${player} ${operator === "neq" ? "did not start as" : "started as"} ${article} ${value}.`;
-  return `I learned that ${player} is${operator === "neq" ? " not" : ""} ${article} ${value}.`;
+    return `${player} ${operator === "neq" ? "did not start as" : "started as"} ${article} ${value}.`;
+  return `${player} is${operator === "neq" ? " not" : ""} ${article} ${value}.`;
 }
 
 function playerField(node: AstNode): Pick<SimpleComparison, "player" | "field"> | undefined {
@@ -465,9 +479,10 @@ function rolePhrase(role: string | undefined, fallback: string): string {
 function jugglerSummary(claim: Extract<Claim, { readonly type: "Juggler" }>): string {
   const guesses = Object.entries(claim.guesses)
     .filter(([player, role]) => player.trim() !== "" && role.trim() !== "")
-    .map(([player, role]) => `${player}=${role}`);
+    .map(([player, role]) => `${player} as ${role}`);
   const correct = claim.correctCount === undefined ? "correct count unknown" : `${claim.correctCount} correct`;
-  return `Day 1 guesses: ${guesses.length === 0 ? "none" : guesses.join("; ")}; ${correct}.`;
+  const result = claim.timing ? `${compactTimingLabel(claim.timing)} · ${correct}` : correct;
+  return `D1 · ${guesses.join(", ") || "No guesses"}\n${result}`;
 }
 
 function balloonistSummary(claim: Extract<Claim, { readonly type: "Balloonist" }>): string {
@@ -484,12 +499,12 @@ function gossipSummary(claim: Extract<Claim, { readonly type: "Gossip" }>): stri
     .map((statement) => {
       const expression = statement.expression.trim();
       if (expression === "") return undefined;
-      const timing = statement.timing === undefined ? "Gossip" : `${compactTimingLabel(statement.timing)} gossip`;
-      return `${timing}: ${expression}`;
+      const timing = statement.timing ? `${compactTimingLabel(statement.timing)} · ` : "";
+      return timing + statementSummary(expression);
     })
     .filter((statement): statement is string => statement !== undefined);
 
-  return statements.length === 0 ? "No Gossip statements" : statements.join("; ");
+  return statements.length === 0 ? "No Gossip statements" : statements.join("\n");
 }
 
 function philosopherSummary(claim: Extract<Claim, { readonly type: "Philosopher" }>): string {
@@ -531,7 +546,7 @@ function prodigySummary(claim: Extract<Claim, { readonly type: "Prodigy" }>): st
 function snakeCharmerSummary(claim: Extract<Claim, { readonly type: "Snake Charmer" }>): string {
   const checks = claim.checks
     .filter((check) => check.player.trim() !== "")
-    .map((check) => `${compactTimingLabel(check.timing)}: ${check.player} is ${check.demon ? "" : "not "}Demon`);
+    .map((check) => `${compactTimingLabel(check.timing)}: ${check.player} is ${check.demon ? "" : "not "}the Demon`);
   return checks.length === 0 ? "No check yet" : checks.join("; ");
 }
 
@@ -586,7 +601,7 @@ function savantSummary(options: readonly string[]): string {
   const expressions = options.map((option) => option.trim()).filter(Boolean);
   return expressions.length === 0
     ? "No Savant statements"
-    : expressions.map((expression) => `(${expression})`).join(" != ");
+    : expressions.map((expression) => `“${statementSummary(expression)}”`).join(" / ");
 }
 
 export function formatList(values: readonly string[]): string {
@@ -631,4 +646,21 @@ export function compactTimingLabel(timing: string): string {
 
 function defaultNightLabel(index: number): string {
   return `N${index + 1}`;
+}
+
+export const TIMELINE_EVENT_TYPE_OPTIONS: Array<{ type: TimelineEventType; label: string }> = [
+  { type: "execution", label: "Execution" },
+  { type: "survivedExecution", label: "Survived Execution" },
+  { type: "nightDeath", label: "Night Death" },
+  { type: "tinkerDeath", label: "Tinker Death" },
+  { type: "resurrection", label: "Resurrection" },
+  { type: "slayerShot", label: "Slayer Shot" },
+  { type: "witchCurse", label: "Witch Curse" },
+  { type: "nominationDeath", label: "Nomination Death" },
+  { type: "doomsayerDeath", label: "Doomsayer Death" },
+];
+
+export function timelineEventAction(event: TimelineEventDoc): string {
+  if (event.type === "nightDeath") return event.players.length === 1 ? "Death" : "Deaths";
+  return TIMELINE_EVENT_TYPE_OPTIONS.find(({ type }) => type === event.type)!.label;
 }

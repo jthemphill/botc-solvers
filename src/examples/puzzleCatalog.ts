@@ -102,7 +102,7 @@ import doc_a_clean_sweep from "./a-clean-sweep.json";
 export interface PuzzleExample {
   readonly id: string;
   readonly label: string;
-  readonly data: unknown;
+  readonly data: { readonly players: readonly string[]; readonly script: readonly string[] };
 }
 
 function titleOf(data: unknown): string | undefined {

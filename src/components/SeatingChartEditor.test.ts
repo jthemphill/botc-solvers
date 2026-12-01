@@ -137,7 +137,7 @@ describe("claimSummary", () => {
         name: "Steph",
         info: [{ timing: "night_2", expression: "Aoife.role == `No Dashii`" }],
       }),
-    ).toBe("I learned that Aoife is the No Dashii.");
+    ).toBe("I learned that Aoife is the No Dashii. (info for Night 2)");
     expect(
       claimSummary({
         type: "Artist",
