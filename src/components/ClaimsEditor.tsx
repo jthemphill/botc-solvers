@@ -81,9 +81,11 @@ export const CLAIM_TYPES = [...SUPPORTED_CLAIM_TYPES];
 const CLAIM_ROLE_OPTIONS = sortedRoleNames(CLAIM_TYPES.map((type) => canonicalRoleName(type) ?? type));
 
 export function ClaimTypeahead({
+  ariaLabel = "Claim type",
   value,
   onChange,
 }: {
+  ariaLabel?: string;
   value: Claim["type"] | undefined;
   onChange: (type: Claim["type"]) => void;
 }) {
@@ -95,7 +97,7 @@ export function ClaimTypeahead({
         if (type !== undefined) onChange(type);
       }}
       options={CLAIM_ROLE_OPTIONS}
-      ariaLabel="Claim type"
+      ariaLabel={ariaLabel}
       placeholder="Choose character…"
     />
   );

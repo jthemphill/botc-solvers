@@ -1,36 +1,25 @@
 import styles from "./RosterEditor.module.css";
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode } from "react";
-import { roleEmojiLabel } from "../model/roleEmoji";
+import { ChevronRight, ClipboardPaste, Plus } from "lucide-react";
+import { CharacterTag } from "./CharacterArt";
 import { SUPPORTED_CLAIM_TYPES, type PuzzleDoc } from "../schema/puzzleDoc";
 import type { PuzzleAction } from "../state/puzzleDoc";
-import { canonicalRoleName, normalizeRoleName } from "../state/scriptRoles";
-import { makeEmptyClaim } from "./ClaimsEditor";
-import { claimSummary } from "./claimSummary";
-import { RoleTypeahead, sortedRoleNames } from "./RolePicker";
+import { normalizeRoleName } from "../state/scriptRoles";
+import { ClaimTypeahead, makeEmptyClaim } from "./ClaimsEditor";
 
 const claimTypes = [...SUPPORTED_CLAIM_TYPES];
-const roleOptions = sortedRoleNames(claimTypes.map((type) => canonicalRoleName(type) ?? type));
 const claimTypeFor = (role: string) => claimTypes.find((type) => normalizeRoleName(type) === normalizeRoleName(role));
 
 interface Props {
-  compact?: boolean;
   doc: PuzzleDoc;
   dispatch: Dispatch<PuzzleAction>;
   selectedIndex: number;
   onSelect: (index: number) => void;
   onEdit: (index: number) => void;
-  renderDetails?: (index: number) => ReactNode;
+  details: ReactNode;
 }
 
-export function RosterEditor({
-  doc,
-  dispatch,
-  selectedIndex,
-  onSelect,
-  onEdit,
-  compact = false,
-  renderDetails,
-}: Props) {
+export function RosterEditor({ doc, dispatch, selectedIndex, onSelect, onEdit, details }: Props) {
   const [pasteOpen, setPasteOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
@@ -70,7 +59,7 @@ export function RosterEditor({
     const index = nextNameToFocus.current;
     nextNameToFocus.current = undefined;
     if (index !== undefined) roster.current?.querySelectorAll<HTMLInputElement>(".roster-name")[index]?.focus();
-  }, [doc.claims.length]);
+  }, [doc.claims.length, doc.players.length]);
 
   const applyRoster = () => {
     if (error || !rows.length) return;
@@ -88,30 +77,30 @@ export function RosterEditor({
   };
 
   return (
-    <section
-      ref={roster}
-      className={`${styles.root} roster-editor${compact ? " compact" : ""}`}
-      aria-label="Player roster"
-    >
+    <section ref={roster} className={`${styles.root} paper-card roster-editor`} aria-label="Player roster">
       <header className="section-heading">
         <div>
-          <h2>Players & claims</h2>
-          <p>Clockwise from seat 1. Select a report to edit its details.</p>
+          <span className="eyebrow">Player setup</span>
+          <h2>Player roster</h2>
         </div>
         <button type="button" onClick={() => setPasteOpen(true)}>
+          <ClipboardPaste size={15} aria-hidden="true" />
           Paste roster
         </button>
       </header>
+      <p className="lede">Edit names and select a character to enter claim details.</p>
       <div className="roster-columns" aria-hidden="true">
         <span>Seat</span>
         <span>Player</span>
-        <span>Claimed character / report</span>
+        <span>Claimed character</span>
       </div>
       <div className="roster-rows">
         {doc.players.map((name, index) => {
           const claims = doc.claims.filter((claim) => claim.name === name);
+          const role = claims.at(-1)?.type;
+          const expanded = selectedIndex === index;
           return (
-            <div className={`roster-row${selectedIndex === index ? " selected" : ""}`} key={index}>
+            <div className={`roster-row${expanded ? " selected" : ""}`} key={index}>
               <span className="roster-seat">{String(index + 1).padStart(2, "0")}</span>
               <PlayerName
                 name={name}
@@ -120,40 +109,37 @@ export function RosterEditor({
                 onChange={(next) => dispatch({ type: "renamePlayer", index, name: next })}
               />
               <div className="roster-reports">
-                {claims.length === 0 ? (
-                  <RoleTypeahead
-                    value=""
-                    options={roleOptions}
-                    allowEmpty
+                {!role && (
+                  <ClaimTypeahead
+                    value={undefined}
                     ariaLabel={`Claim for ${name}`}
-                    placeholder="Choose a character…"
-                    onChange={(role) => {
-                      const type = claimTypeFor(role);
-                      if (!role || !type) return;
-                      if (!renderDetails) nextNameToFocus.current = index + 1;
+                    onChange={(type) => {
+                      if (window.matchMedia("(min-width: 761px)").matches) nextNameToFocus.current = index + 1;
                       dispatch({ type: "addClaim", claim: makeEmptyClaim(type, name) });
                       onSelect(index);
                     }}
                   />
-                ) : (
-                  <button
-                    className="roster-report"
-                    type="button"
-                    aria-label={`Edit claims for ${name}`}
-                    aria-pressed={selectedIndex === index}
-                    onClick={() => {
-                      onEdit(index);
-                      if (!renderDetails && window.matchMedia("(max-width: 900px)").matches)
-                        document.getElementById("claims-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
-                    }}
-                  >
-                    <strong>{[...new Set(claims.map((claim) => roleEmojiLabel(claim.type)))].join(" · ")}</strong>
-                    <span>{claims.map((claim) => claimSummary(claim)).join(" · ")}</span>
-                    {claims.length > 1 && <small>{claims.length} reports</small>}
-                  </button>
                 )}
+                <button
+                  className="roster-report"
+                  data-player={name}
+                  data-hint="Select to edit reports."
+                  type="button"
+                  aria-label={`Edit claims for ${name}`}
+                  aria-expanded={expanded}
+                  onClick={() => onEdit(index)}
+                >
+                  {role && <CharacterTag role={role} />}
+                  {claims.length > 1 && (
+                    <small>
+                      +{claims.length - 1}
+                      <span className="sr-only"> · {claims.length} reports</span>
+                    </small>
+                  )}
+                  <ChevronRight size={15} aria-hidden="true" />
+                </button>
               </div>
-              {renderDetails?.(index)}
+              {expanded && details}
             </div>
           );
         })}
@@ -162,13 +148,29 @@ export function RosterEditor({
         <button
           type="button"
           disabled={doc.players.length >= 20}
-          onClick={() => dispatch({ type: "setPlayerCount", count: doc.players.length + 1 })}
+          onClick={() => {
+            nextNameToFocus.current = doc.players.length;
+            dispatch({ type: "setPlayerCount", count: doc.players.length + 1 });
+          }}
         >
-          + Add player
+          <Plus size={15} aria-hidden="true" /> Add player
         </button>
-        <span>Tab between names and characters · Enter to choose</span>
+        <select
+          aria-label="Player count"
+          title="Set the number of seats"
+          value={doc.players.length}
+          onChange={(e) => dispatch({ type: "setPlayerCount", count: Number(e.target.value) })}
+        >
+          {Array.from({ length: 21 }, (_, i) => (
+            <option value={i} key={i}>
+              {i} seat{i === 1 ? "" : "s"}
+            </option>
+          ))}
+          {doc.players.length > 20 && <option value={doc.players.length}>{doc.players.length} seats</option>}
+        </select>
       </footer>
       <dialog
+        aria-label="Paste roster"
         ref={dialog}
         className="roster-dialog"
         onCancel={() => setPasteOpen(false)}
@@ -222,31 +224,29 @@ export function RosterEditor({
   );
 }
 
-export function PlayerName({
+function PlayerName({
   name,
   index,
   players,
   onChange,
-  ariaLabel,
 }: {
   name: string;
   index: number;
   players: readonly string[];
   onChange: (name: string) => void;
-  ariaLabel?: string;
 }) {
   const [draft, setDraft] = useState(name);
   useEffect(() => setDraft(name), [name]);
   const invalid = !draft.trim() || (draft.trim() !== name && players.includes(draft.trim()));
   const commit = () => {
-    if (!invalid) onChange(draft.trim());
+    if (!invalid && draft.trim() !== name) onChange(draft.trim());
     else setDraft(name);
   };
   return (
     <input
       className="roster-name"
       type="text"
-      aria-label={ariaLabel ?? `Player ${index + 1} name`}
+      aria-label={`Player ${index + 1} name`}
       value={draft}
       aria-invalid={invalid}
       title={invalid ? "Use a unique, nonempty name." : undefined}

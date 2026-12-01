@@ -2,6 +2,7 @@ import styles from "./ConstraintsEditor.module.css";
 import type { Dispatch } from "react";
 import type { PuzzleConstraintDoc, PuzzleDoc } from "../schema/puzzleDoc";
 import type { PuzzleAction } from "../state/puzzleDoc";
+import { formatList } from "./claimSummary";
 
 interface Props {
   doc: PuzzleDoc;
@@ -16,7 +17,14 @@ export function ConstraintsEditor({ doc, dispatch }: Props) {
   };
 
   return (
-    <section className={`${styles.root} panel constraints-editor`}>
+    <section className={`${styles.root} paper-card panel constraints-editor`}>
+      <header className="section-heading">
+        <div>
+          <span className="eyebrow">Puzzle logic</span>
+          <h2>Rules & constraints</h2>
+        </div>
+      </header>
+      <PuzzleConventions doc={doc} />
       <h3>Custom constraints</h3>
       <CustomConstraintList constraints={customConstraints} setConstraints={setCustomConstraints} />
       <details className="advanced-puzzle-rules">
@@ -69,6 +77,29 @@ export function ConstraintsEditor({ doc, dispatch }: Props) {
         </label>
       </details>
     </section>
+  );
+}
+
+export function PuzzleConventions({ doc }: { doc: PuzzleDoc }) {
+  return (
+    <div className="overview-conventions">
+      <h3>Puzzle conventions</h3>
+      <p>Good players report honestly. Evil players claim a different character.</p>
+      <p>The game continues after the last event.</p>
+      {[
+        ...new Set(
+          doc.claims.flatMap((claim) =>
+            claim.possibleActualRoles?.length
+              ? [`${claim.name} must start as the ${formatList(claim.possibleActualRoles)}.`]
+              : [],
+          ),
+        ),
+      ].map((restriction) => (
+        <p key={restriction}>
+          <b>{restriction}</b>
+        </p>
+      ))}
+    </div>
   );
 }
 

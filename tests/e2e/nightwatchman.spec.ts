@@ -1,5 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { claimsPanel, enterPuzzle, exportPuzzleDoc, fillRoleField, selectPlayerClaims } from "./editor-helpers";
+import {
+  showSolutions,
+  claimsPanel,
+  enterPuzzle,
+  exportPuzzleDoc,
+  fillRoleField,
+  selectPlayerClaims,
+} from "./editor-helpers";
 
 test("enters, solves, edits, exports, and imports a Philosopher Nightwatchman signal", async ({ page }) => {
   await enterPuzzle(page, {
@@ -19,6 +26,7 @@ test("enters, solves, edits, exports, and imports a Philosopher Nightwatchman si
     ],
   });
   const block = claimsPanel(page).locator(".claim-block");
+  await showSolutions(page);
   const count = page
     .getByRole("region", { name: "Solutions", exact: true })
     .getByText("Satisfying worlds:")
@@ -42,12 +50,13 @@ test("enters, solves, edits, exports, and imports a Philosopher Nightwatchman si
   const exported = await exportPuzzleDoc(page);
   expect(exported.claims[0]).toMatchObject({ gained: { type: "Nightwatchman", chosen: "Ben", timing: "night_1" } });
   expect(exported.claims[1]?.nightwatchmanPings).toEqual([{ player: "Cara", timing: "night_1" }]);
-  await page.getByRole("button", { name: "New Puzzle", exact: true }).click();
+  await page.getByRole("button", { name: "New puzzle", exact: true }).click();
   await page.locator('input[type="file"]').setInputFiles({
     name: "signal.json",
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(exported)),
   });
+  await showSolutions(page);
   await expect(count).toHaveText("1");
   expect(await exportPuzzleDoc(page)).toEqual(exported);
   await selectPlayerClaims(page, "Ben");

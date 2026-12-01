@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { enterPuzzle, exportPuzzleDoc } from "./editor-helpers";
+import { showSection, showSolutions, enterPuzzle, exportPuzzleDoc } from "./editor-helpers";
 
 test("edits, solves, exports, and imports the no kill sinking assumption", async ({ page }) => {
   const roles = { Ada: "Imp", Ben: "Chef", Cara: "Empath", Drew: "Steward", Eve: "Noble" };
@@ -15,23 +15,27 @@ test("edits, solves, exports, and imports the no kill sinking assumption", async
       { timing: "night_2", type: "nightDeath", players: [] },
     ],
   });
+  await showSolutions(page);
   const count = page
     .getByRole("region", { name: "Solutions", exact: true })
     .getByText("Satisfying worlds:")
     .locator("strong");
   const option = page.getByLabel("Abilities never target dead players to kill");
   await expect(count).toHaveText("1");
+  await page.locator("details.advanced-puzzle-rules summary").click();
   await option.check();
   await expect(count).toHaveText("0");
   const exported = await exportPuzzleDoc(page);
   expect(exported.noKillSinking).toBe(true);
-  await page.getByRole("button", { name: "New Puzzle", exact: true }).click();
+  await page.getByRole("button", { name: "New puzzle", exact: true }).click();
   await page.locator('input[type="file"]').setInputFiles({
     name: "targets.json",
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(exported)),
   });
+  await showSolutions(page);
   await expect(count).toHaveText("0");
+  await showSection(page, "Rules & constraints");
   if (!(await option.isVisible())) await page.locator("details.advanced-puzzle-rules summary").click();
   await expect(option).toBeChecked();
   await option.uncheck();

@@ -2,8 +2,36 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import type { Claim, PuzzleDoc, TimelineEventDoc } from "../../src/schema/puzzleDoc";
 
-export async function enterPuzzle(page: Page, doc: PuzzleDoc) {
+export async function openBlank(page: Page) {
   await page.goto("/");
+  await page.getByRole("button", { name: "New puzzle", exact: true }).click();
+}
+
+export async function loadExample(page: Page, id: string) {
+  await page.getByRole("button", { name: "Puzzle library" }).click();
+  const library = page.getByRole("dialog", { name: "Puzzle library" });
+  await library.getByLabel("Search puzzles").fill(id);
+  await library.getByRole("listitem").getByRole("button").click();
+}
+
+export async function renamePuzzle(page: Page, title: string) {
+  await page.getByRole("button", { name: /Rename puzzle/ }).click();
+  const input = page.getByRole("textbox", { name: "Title", exact: true });
+  await input.fill(title);
+  await input.press("Enter");
+}
+
+export async function showSection(page: Page, name: string) {
+  const section = page.getByRole("navigation", { name: "Puzzle sections" }).getByRole("button", { name, exact: true });
+  if (!(await section.getAttribute("aria-current"))) await section.click();
+}
+
+export async function showSolutions(page: Page) {
+  await page.getByRole("button", { name: "View solutions" }).click();
+}
+
+export async function enterPuzzle(page: Page, doc: PuzzleDoc) {
+  await openBlank(page);
   await setTitleAndPlayers(page, doc);
   await setRoleUniverseAndRules(page, doc);
   await setTimeline(page, doc.timeline ?? [], doc.players);
@@ -25,22 +53,16 @@ export function comparableDoc(doc: PuzzleDoc) {
 }
 
 export async function selectPlayerClaims(page: Page, player: string) {
-  const panel = claimsPanel(page);
-  if (await panel.getByRole("heading", { name: player, exact: true }).isVisible()) return;
-  const rosterButton = page.getByRole("button", { name: `Edit claims for ${player}`, exact: true });
-  if (await rosterButton.isVisible()) {
-    await rosterButton.click();
-  } else {
-    const prefix = (page.viewportSize()?.width ?? 1280) <= 760 ? "Player" : "Seat";
-    await page.getByRole("button", { name: new RegExp(`^${prefix} \\d+: ${escapeRegExp(player)}[,.]`) }).click();
+  await showSection(page, "Players & claims");
+  const editor = claimsPanel(page).getByRole("heading", { name: player, exact: true });
+  if (!(await editor.isVisible())) {
+    await page.getByRole("button", { name: `Edit claims for ${player}`, exact: true }).click();
   }
-  await expect(panel.getByRole("heading", { name: player, exact: true })).toBeVisible();
+  await expect(editor).toBeVisible();
 }
 
 async function setTitleAndPlayers(page: Page, doc: PuzzleDoc) {
-  if (doc.title !== undefined) await page.getByLabel("Title").fill(doc.title);
-  await page.getByRole("button", { name: "Roster", exact: true }).click();
-
+  if (doc.title !== undefined) await renamePuzzle(page, doc.title);
   await page.getByRole("button", { name: "Paste roster", exact: true }).click();
   await page.getByLabel("Players and claimed characters").fill(doc.players.join("\n"));
   await page.getByRole("button", { name: "Use roster", exact: true }).click();
@@ -49,9 +71,10 @@ async function setTitleAndPlayers(page: Page, doc: PuzzleDoc) {
 
 export async function setTimeline(page: Page, timeline: readonly TimelineEventDoc[], players: readonly string[]) {
   if (timeline.length === 0) return;
+  await showSection(page, "Timeline");
 
   for (const event of timeline) {
-    await page.getByRole("button", { name: "+ Add event" }).click();
+    await page.getByRole("button", { name: "Add event", exact: true }).click();
 
     const details = page.locator(".timeline-event-details");
     await details.getByLabel("Cause").selectOption(event.type);
@@ -78,22 +101,22 @@ export async function setTimeline(page: Page, timeline: readonly TimelineEventDo
 }
 
 export async function addAndFillClaims(page: Page, claims: readonly Claim[]) {
+  if (!claims.length) return;
+  await showSection(page, "Players & claims");
   const panel = claimsPanel(page);
 
   for (const claim of claims) {
     const firstClaim = page.getByLabel(`Claim for ${claim.name}`, { exact: true });
     if (await firstClaim.count()) {
       await firstClaim.fill(claim.type);
+      if (await firstClaim.count()) await firstClaim.press("Enter");
     } else {
-      const mobile = (page.viewportSize()?.width ?? 1280) <= 760;
-      if (mobile) {
-        await page.getByRole("button", { name: `Edit claims for ${claim.name}`, exact: true }).click();
-        const extra = panel.locator(".inline-add-report");
-        if (!(await extra.evaluate((element) => (element as HTMLDetailsElement).open)))
-          await extra.locator("summary").click();
-      }
-      await panel.getByLabel("Claim type").fill(claim.type);
-      if (!mobile) await panel.getByLabel("Claiming player").selectOption(claim.name);
+      await selectPlayerClaims(page, claim.name);
+      const extra = panel.locator(".inline-add-report");
+      if (!(await extra.evaluate((element) => (element as HTMLDetailsElement).open)))
+        await extra.locator("summary").click();
+      await panel.getByLabel("Claim type", { exact: true }).fill(claim.type);
+      await panel.getByLabel("Claim type", { exact: true }).press("Enter");
       await panel.getByRole("button", { name: "+ Add claim" }).click();
     }
     const blocks = panel.locator(":scope .selected-claims > .claim-block");
@@ -102,25 +125,16 @@ export async function addAndFillClaims(page: Page, claims: readonly Claim[]) {
 }
 
 async function setRoleUniverseAndRules(page: Page, doc: PuzzleDoc) {
-  const panel = page.locator("section.hidden-roles-editor");
-
-  const mobile = (page.viewportSize()?.width ?? 1280) <= 760;
-  if (mobile) {
-    await panel.getByRole("button", { name: "Choose hidden roles" }).click();
+  if (doc.script.length) {
+    await showSection(page, "Character script");
+    await page.getByRole("button", { name: "Choose hidden roles" }).click();
     const picker = page.getByRole("dialog", { name: "Choose hidden roles" });
     for (const role of doc.script) await picker.getByRole("checkbox", { name: role, exact: true }).check();
     await picker.getByRole("button", { name: "Close hidden role picker" }).click();
   }
 
-  for (const role of mobile ? [] : doc.script) {
-    const existing = panel.getByRole("button", { name: new RegExp(`^${escapeRegExp(role)}(?: |$)`) });
-    if ((await existing.count()) > 0) continue;
-    const input = panel.getByLabel("Add hidden role");
-    await input.fill(role);
-    await expect(panel.getByText(role, { exact: true })).toBeVisible();
-  }
-
   if (doc.setup === "none" || doc.setup === "atheist" || doc.uniqueCharacters === false || doc.noKillSinking === true) {
+    await showSection(page, "Rules & constraints");
     const advanced = page.locator("details.advanced-puzzle-rules");
     await advanced.locator("summary").click();
     if (doc.setup === "none") await advanced.getByLabel("Use standard setup counts").uncheck();
@@ -486,6 +500,7 @@ async function fillArtistInfo(block: Locator, info: NonNullable<Claim["info"]>) 
 
 export async function setCustomConstraints(page: Page, doc: PuzzleDoc) {
   if ((doc.constraints ?? []).length === 0) return;
+  await showSection(page, "Rules & constraints");
   const panel = page.locator("section.panel", { hasText: "Custom constraints" });
 
   for (const constraint of doc.constraints ?? []) {
@@ -567,6 +582,7 @@ async function openAdvancedFields(block: Locator) {
 export async function addRoleToList(scope: Locator, label: string, role: string) {
   const input = scope.getByLabel(`Add ${label}`).last();
   await input.fill(role);
+  if (await scope.getByRole("listbox").isVisible()) await input.press("Enter");
   await expect(scope.getByRole("button", { name: new RegExp(escapeRegExp(role)) }).last()).toBeVisible();
 }
 

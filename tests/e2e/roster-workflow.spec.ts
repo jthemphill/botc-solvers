@@ -1,22 +1,11 @@
-import { expect, test, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
-import type { PuzzleDoc } from "../../src/schema/puzzleDoc";
-
-async function exportedDoc(page: Page): Promise<PuzzleDoc> {
-  const pending = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export JSON", exact: true }).click();
-  const download = await pending;
-  const path = await download.path();
-  if (!path) throw new Error("The puzzle download is missing.");
-  return JSON.parse(readFileSync(path, "utf8"));
-}
+import { expect, test } from "@playwright/test";
+import { openBlank, loadExample, showSection, exportPuzzleDoc as exportedDoc } from "./editor-helpers";
 
 for (const width of [1440, 820, 390]) {
   for (const view of ["Seating chart", "Roster"]) {
     test(`toggles the same player's card in ${view} at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
-      await page.goto("/");
-      await page.getByRole("button", { name: view, exact: true }).click();
+      await openBlank(page);
       await page.getByRole("button", { name: "Paste roster", exact: true }).click();
       await page
         .getByLabel("Players and claimed characters")
@@ -26,10 +15,7 @@ for (const width of [1440, 820, 390]) {
       const card = page.getByLabel("Puzzle workbench", { exact: true });
       const playerButton = (seat: number, name: string) =>
         page.getByRole("button", {
-          name:
-            view === "Roster"
-              ? `Edit claims for ${name}`
-              : new RegExp(`^${width <= 760 ? "Player" : "Seat"} ${seat}: ${name}\\.`),
+          name: view === "Roster" ? `Edit claims for ${name}` : new RegExp(`^Seat ${seat}: ${name}\\.`),
         });
       const ada = playerButton(1, "Ada");
       const ben = playerButton(2, "Ben");
@@ -57,7 +43,7 @@ for (const width of [1440, 820, 390]) {
 }
 
 test("creates seven named character claims with one paste and two clicks", async ({ page }) => {
-  await page.goto("/");
+  await openBlank(page);
   await expect(page.getByLabel("Clockwise seating chart")).toBeVisible();
   await expect(page.getByLabel("Puzzle workbench")).toBeHidden();
   await page.getByRole("button", { name: "Paste roster", exact: true }).click();
@@ -82,7 +68,7 @@ test("creates seven named character claims with one paste and two clicks", async
 });
 
 test("rejects duplicate names and unknown roles without changing the puzzle", async ({ page }) => {
-  await page.goto("/");
+  await openBlank(page);
   await page.getByRole("button", { name: "Paste roster", exact: true }).click();
   const entry = page.getByLabel("Players and claimed characters");
   await entry.fill("Anna = Empath\nAnna = Chef");
@@ -100,8 +86,7 @@ test("rejects duplicate names and unknown roles without changing the puzzle", as
 });
 
 test("enters names and characters from the keyboard without returning to the toolbar", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Roster", exact: true }).click();
+  await openBlank(page);
   const name = page.getByLabel("Player 1 name", { exact: true });
   await name.fill("Ada");
   await name.press("Tab");
@@ -115,8 +100,9 @@ test("enters names and characters from the keyboard without returning to the too
 
 test("appends pasted players without losing existing observations", async ({ page }) => {
   await page.goto("/");
-  await page.getByLabel("Load example puzzle").selectOption("puzzle-03a-not-throwing-away-my-shot");
+  await loadExample(page, "puzzle-03a-not-throwing-away-my-shot");
   const before = await exportedDoc(page);
+  await showSection(page, "Players & claims");
   await page.getByRole("button", { name: "Paste roster", exact: true }).click();
   const entry = page.getByLabel("Players and claimed characters");
   await entry.fill("Ada\tKnight\nBen\tChef");
@@ -132,7 +118,8 @@ test("appends pasted players without losing existing observations", async ({ pag
 test("keeps the reference puzzle visible when opening and closing claim details", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
   await page.goto("/");
-  await page.getByLabel("Load example puzzle").selectOption("puzzle-03a-not-throwing-away-my-shot");
+  await loadExample(page, "puzzle-03a-not-throwing-away-my-shot");
+  await showSection(page, "Players & claims");
   const chart = page.getByLabel("Clockwise seating chart");
   const before = await chart.boundingBox();
   await page.getByRole("button", { name: /Seat 1: Sula\./ }).click();
@@ -140,28 +127,15 @@ test("keeps the reference puzzle visible when opening and closing claim details"
   expect(await chart.boundingBox()).toEqual(before);
   await page.getByRole("button", { name: "Close claim editor", exact: true }).click();
   await expect(page.getByLabel("Puzzle workbench")).toBeHidden();
-  await expect(chart.locator(".claim-callout")).toHaveCount(7);
-  const overlaps = await chart.evaluate((element) => {
-    const boxes = [...element.querySelectorAll(".claim-callout, .seat-button")].map((node) =>
-      node.getBoundingClientRect(),
-    );
-    return boxes.flatMap((box, index) =>
-      boxes
-        .slice(index + 1)
-        .filter(
-          (other) =>
-            Math.min(box.right, other.right) > Math.max(box.left, other.left) &&
-            Math.min(box.bottom, other.bottom) > Math.max(box.top, other.top),
-        ),
-    );
-  });
-  expect(overlaps).toEqual([]);
+  expect(await chart.boundingBox()).toEqual(before);
+  await showSection(page, "Puzzle sheet");
+  await expect(page.getByLabel("Player claim summaries").locator("[data-side] button")).toHaveCount(7);
   await expect(page.getByText("The game continues after the last event.", { exact: true })).toBeInViewport();
 });
 
 test("creates a roster and edits a report on a phone without horizontal scrolling", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
+  await openBlank(page);
   await page.getByRole("button", { name: "Paste roster", exact: true }).click();
   await page
     .getByLabel("Players and claimed characters")
@@ -169,7 +143,7 @@ test("creates a roster and edits a report on a phone without horizontal scrollin
   await page.getByRole("button", { name: "Use roster" }).click();
   await expect(page.getByLabel("Puzzle workbench")).toBeVisible();
   await page.getByRole("button", { name: "Close claim editor" }).click();
-  await page.getByRole("button", { name: /Player 2: Tim\./ }).click();
+  await page.getByRole("button", { name: /Seat 2: Tim\./ }).click();
   await expect(page.locator("#claims-panel").getByRole("heading", { name: "Tim", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });

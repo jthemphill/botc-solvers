@@ -1,0 +1,45 @@
+.tooltip {
+  position: fixed;
+  z-index: 50;
+  width: max-content;
+  max-width: min(312px, calc(100vw - 16px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  background: #251c2b;
+  color: #f9f2e8;
+  border: 1px solid #bc9e82;
+  border-radius: 9px;
+  box-shadow: 0 8px 25px #17101e66;
+  padding: 10px 14px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.tooltip header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 5px;
+  color: var(--tint);
+}
+.tooltip header span:last-child {
+  margin-left: auto;
+  color: #d8ced9;
+  text-transform: capitalize;
+  font-size: 12px;
+}
+.tooltip div + div {
+  border-top: 1px solid #ffefd22c;
+  margin-top: 8px;
+  padding-top: 7px;
+  color: #eee2d6;
+}
+.tooltip small {
+  display: block;
+  font-size: 13px;
+}
+@media print {
+  .tooltip {
+    display: none;
+  }
+}

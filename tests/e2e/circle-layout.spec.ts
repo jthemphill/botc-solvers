@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { loadExample, showSection } from "./editor-helpers";
 
 test("small, long-report, and dense puzzles keep circular reports separate at full width", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
@@ -12,13 +13,14 @@ test("small, long-report, and dense puzzles keep circular reports separate at fu
   ];
   const collisions: string[] = [];
   for (const id of examples) {
-    await page.getByLabel("Load example puzzle").selectOption(id);
-    const overlaps = await page.getByLabel("Clockwise seating chart").evaluate((chart) => {
-      const boxes = [...chart.querySelectorAll(".claim-callout, .seat-button, .seat-player-name")].map((element) => ({
+    await loadExample(page, id);
+    await showSection(page, "Puzzle sheet");
+    const overlaps = await page.getByLabel("Player claim summaries").evaluate((chart) => {
+      const boxes = [...chart.querySelectorAll("[data-side] button, .seat-button, .seat-caption")].map((element) => ({
         rect: element.getBoundingClientRect(),
         text: element.textContent?.trim(),
       }));
-      const timeline = chart.parentElement?.querySelector(".timeline-strip");
+      const timeline = document.querySelector('[aria-label="Puzzle timeline"]');
       if (timeline) boxes.push({ rect: timeline.getBoundingClientRect(), text: "Timeline" });
       return boxes.flatMap(({ rect, text }, index) =>
         boxes
