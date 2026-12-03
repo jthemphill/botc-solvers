@@ -479,13 +479,10 @@
   gap: 5px;
 }
 .root :global(.claim-add-row) {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 9px;
   align-items: center;
-}
-.root :global(.claim-add-row input) {
-  width: 0;
-  flex: 1;
 }
 .root :global(.seat-options summary),
 .root :global(.inline-add-report summary) {
@@ -697,6 +694,9 @@
   }
   .root :global(.board-list) {
     margin-inline: 7px;
+  }
+  .root :global(.claim-add-row) {
+    grid-template-columns: minmax(0, 1fr);
   }
   .root :global(.timeline-player-picker label) {
     min-height: 44px;
