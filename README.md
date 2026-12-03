@@ -39,6 +39,8 @@ All puzzles use the same claim convention: good players report honestly, and evi
 
 ## Tests
 
+The [UI state models](specs/ui/README.md) include TLC configurations and browser reproductions for each counterexample.
+
 ```sh
 bun run playwright:install
 bun run test

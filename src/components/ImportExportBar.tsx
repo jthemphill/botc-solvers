@@ -1,6 +1,6 @@
 import styles from "./ImportExportBar.module.css";
 import { BookOpen, Download, Plus, Upload, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { PuzzleDoc } from "../schema/puzzleDoc";
 import { blankPuzzle, importPuzzle, type Workspace } from "../workspace";
 import { CharacterArt } from "./CharacterArt";
@@ -12,23 +12,29 @@ interface Props {
   onOpen: (workspace: Workspace) => void;
 }
 
+type FileAction =
+  { phase: "idle" | "library" } | { phase: "reading"; file: File } | { phase: "error"; message: string };
+
 export function ImportExportBar({ doc, draftId, onOpen }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
-  const pending = useRef<File | null>(null);
-  const [library, setLibrary] = useState(false);
-  const [error, setError] = useState<string>();
+  const [action, setAction] = useState<FileAction>({ phase: "idle" });
 
-  const importFile = async (file: File) => {
-    pending.current = file;
-    try {
-      const text = await file.text();
-      if (pending.current === file && fileRef.current) onOpen(importPuzzle(JSON.parse(text)));
-    } catch (e) {
-      if (pending.current === file) setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      if (pending.current === file) pending.current = null;
+  useLayoutEffect(() => {
+    if (action.phase !== "reading") return;
+    let current = true;
+    async function read(file: File) {
+      try {
+        const text = await file.text();
+        if (current) onOpen(importPuzzle(JSON.parse(text)));
+      } catch (error) {
+        if (current) setAction({ phase: "error", message: error instanceof Error ? error.message : String(error) });
+      }
     }
-  };
+    void read(action.file);
+    return () => {
+      current = false;
+    };
+  }, [action, onOpen]);
 
   const exportFile = () => {
     const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
@@ -55,7 +61,7 @@ export function ImportExportBar({ doc, draftId, onOpen }: Props) {
               aria-label="Puzzle library"
               data-hint="Browse the original examples and your saved drafts."
               aria-haspopup="dialog"
-              onClick={() => setLibrary(true)}
+              onClick={() => setAction({ phase: "library" })}
             >
               <BookOpen size={17} aria-hidden="true" />
               <span>Puzzle library</span>
@@ -77,7 +83,7 @@ export function ImportExportBar({ doc, draftId, onOpen }: Props) {
               hidden
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) void importFile(file);
+                if (file) setAction({ phase: "reading", file });
                 e.target.value = "";
               }}
             />
@@ -97,15 +103,17 @@ export function ImportExportBar({ doc, draftId, onOpen }: Props) {
           </nav>
         </div>
       </header>
-      {error && (
+      {action.phase === "error" && (
         <div className={styles.error} role="alert">
-          <span>Couldn’t open the puzzle. {error}</span>
-          <button type="button" aria-label="Dismiss import error" onClick={() => setError(undefined)}>
+          <span>Couldn’t open the puzzle. {action.message}</span>
+          <button type="button" aria-label="Dismiss import error" onClick={() => setAction({ phase: "idle" })}>
             <X size={15} />
           </button>
         </div>
       )}
-      {library && <PuzzleLibrary draftId={draftId} onOpen={onOpen} onClose={() => setLibrary(false)} />}
+      {action.phase === "library" && (
+        <PuzzleLibrary draftId={draftId} onOpen={onOpen} onClose={() => setAction({ phase: "idle" })} />
+      )}
     </>
   );
 }

@@ -1,15 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { PuzzleDoc } from "../schema/puzzleDoc";
 import { SolverClient } from "../worker/client";
 import type { Solved } from "../worker/protocol";
 
 export function useSolver() {
   const clientRef = useRef<SolverClient | null>(null);
-  const [busy, setBusy] = useState(false);
   useEffect(() => {
     const client = new SolverClient(
       () => new Worker(new URL("../worker/solver.worker.ts", import.meta.url), { type: "module" }),
-      setBusy,
     );
     clientRef.current = client;
     return () => {
@@ -23,5 +21,5 @@ export function useSolver() {
     [],
   );
   const cancel = useCallback(() => clientRef.current?.cancel(), []);
-  return { busy, solve, cancel };
+  return { solve, cancel };
 }

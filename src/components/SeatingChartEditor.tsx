@@ -34,6 +34,7 @@ import {
   type TimelineEventType,
 } from "../schema/puzzleDoc";
 import { sortTimelineEvents, type PuzzleAction } from "../state/puzzleDoc";
+import { useSeatGesture } from "./useSeatGesture";
 import { canonicalRoleName } from "../state/scriptRoles";
 import { ClaimBody, ClaimTypeahead, makeEmptyClaim } from "./ClaimsEditor";
 import {
@@ -52,9 +53,15 @@ interface Props {
 
 export type EditorSection = "players" | "script" | "timeline" | "rules" | "sheet";
 
+export type WorkspacePage = EditorSection | "sheetReport" | "rosterReport";
+
+export function editorSection(page: WorkspacePage): EditorSection {
+  return page === "sheetReport" || page === "rosterReport" ? "players" : page;
+}
+
 interface WorkspaceProps extends Props {
-  section: EditorSection;
-  onSection: (section: EditorSection) => void;
+  page: WorkspacePage;
+  onPage: (page: WorkspacePage) => void;
 }
 
 interface ClaimEditorProps extends Props {
@@ -62,72 +69,55 @@ interface ClaimEditorProps extends Props {
   onSelect: (index: number) => void;
   onClose: () => void;
 }
-interface MobileDragPreview {
-  readonly fromIndex: number;
-  readonly toIndex: number;
-  readonly offsetY: number;
-  readonly rowHeight: number;
-}
-
-interface MobileDragOrigin {
-  readonly fromIndex: number;
-  readonly startY: number;
-  readonly rows: readonly { readonly index: number; readonly centerY: number }[];
-}
-
-interface DesktopDragOrigin {
-  readonly fromIndex: number;
-  readonly startX: number;
-  readonly startY: number;
-  readonly seats: readonly { readonly index: number; readonly centerX: number; readonly centerY: number }[];
-}
-
 const DOUBLE_TAP_WINDOW_MS = 450;
-const DESKTOP_DRAG_THRESHOLD_PX = 7;
 const TIMELINE_DAY_OPTIONS = ["day_1", "day_2", "day_3", "day_4", "day_5"];
 const TIMELINE_NIGHT_OPTIONS = ["night_1", "night_2", "night_3", "night_4", "night_5"];
 
-export function PuzzleWorkspace({ doc, dispatch, section, onSection }: WorkspaceProps) {
+export function PuzzleWorkspace({ doc, dispatch, page, onPage }: WorkspaceProps) {
+  const section = editorSection(page);
   const sheet = section === "sheet";
   const players = doc.players;
   const [selectedIndex, onSelect] = useState(0);
-  const [detailsOpen, setDetailsOpen] = useState(false);
   const [view, setView] = useState<"circle" | "list">("circle");
   const [focusEditor, setFocusEditor] = useState(false);
   const trigger = useRef<HTMLElement | null>(null);
   const editor = useRef<HTMLDivElement>(null);
   const selectedName = players[selectedIndex];
-  const showDetails = section === "players" && detailsOpen;
+  const showDetails = page === "sheetReport" || page === "rosterReport";
 
-  const openClaims = (index: number) => {
-    onSection("players");
+  const openClaims = (index: number, target: "sheetReport" | "rosterReport") => {
     onSelect(index);
-    setDetailsOpen(true);
+    onPage(target);
   };
   const onEdit = (index: number, report?: HTMLButtonElement) => {
     if (showDetails && index === selectedIndex) {
-      setDetailsOpen(false);
+      onPage("players");
     } else {
       trigger.current = report ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-      openClaims(index);
+      openClaims(index, report ? "sheetReport" : "rosterReport");
     }
   };
   const closeClaims = () => {
-    setDetailsOpen(false);
-    const button = trigger.current;
-    if (button?.matches("[data-report]")) {
-      onSection("sheet");
+    if (page === "sheetReport") {
+      onPage("sheet");
       requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-report="${selectedIndex}"]`)?.focus());
-    } else if (button?.isConnected) button.focus();
-    else editor.current?.querySelector<HTMLButtonElement>(".selected .roster-report")?.focus();
+    } else {
+      onPage("players");
+      if (trigger.current?.isConnected) trigger.current.focus();
+      else editor.current?.querySelector<HTMLButtonElement>(".selected .roster-report")?.focus();
+    }
     trigger.current = null;
   };
   const selectFromRoster = (index: number) => {
     trigger.current = null;
-    openClaims(index);
+    openClaims(index, "rosterReport");
+  };
+  const pageReport = (index: number) => {
+    trigger.current = null;
+    onSelect(index);
   };
   const editTimeline = () => {
-    onSection("timeline");
+    onPage("timeline");
     setFocusEditor(true);
   };
   useLayoutEffect(() => {
@@ -137,33 +127,38 @@ export function PuzzleWorkspace({ doc, dispatch, section, onSection }: Workspace
     }
   }, [focusEditor]);
   const timeline = doc.timeline ?? [];
-  const [draggedIndex, setDraggedIndex] = useState<number | undefined>(undefined);
-  const [desktopDropIndex, setDesktopDropIndex] = useState<number | undefined>(undefined);
-  const [desktopDragOffset, setDesktopDragOffset] = useState({ x: 0, y: 0 });
-  const [mobileDragPreview, setMobileDragPreview] = useState<MobileDragPreview | undefined>(undefined);
+  const drag = useSeatGesture(
+    players,
+    sheet ? "sheet" : view,
+    (fromIndex, toIndex) => {
+      dispatch({ type: "movePlayerTo", fromIndex, toIndex });
+      onSelect(toIndex);
+    },
+    (index) => {
+      dispatch({ type: "removePlayer", index });
+      onSelect(Math.max(0, Math.min(index, players.length - 2)));
+    },
+  );
+  const desktop = drag.gesture.phase === "circle" ? drag.gesture : undefined;
+  const mobileDragPreview = drag.gesture.phase === "list" ? drag.gesture : undefined;
+  const draggedIndex = desktop?.fromIndex ?? mobileDragPreview?.fromIndex;
+  const desktopDropIndex = desktop?.toIndex;
   const [editingIndex, setEditingIndex] = useState<number | undefined>(undefined);
   const [selectedTimelineIndex, setSelectedTimelineIndex] = useState<number | undefined>(undefined);
   const [eventComposer, setEventComposer] = useState<
     { readonly player: string; readonly type: TimelineEventType; readonly timing: string } | undefined
   >(undefined);
   const [draftName, setDraftName] = useState("");
-  const [trashDropActive, setTrashDropActive] = useState(false);
   const lastSeatTap = useRef<{ index: number; time: number }>({ index: -1, time: 0 });
-  const mobileDragOrigin = useRef<MobileDragOrigin | undefined>(undefined);
-  const mobileDropIndex = useRef<number | undefined>(undefined);
-  const desktopDragOrigin = useRef<DesktopDragOrigin | undefined>(undefined);
-  const desktopDragActive = useRef(false);
-  const desktopDropIndexRef = useRef<number | undefined>(undefined);
-  const desktopTrashActive = useRef(false);
   const eventDialog = useRef<HTMLDialogElement>(null);
   const composing = eventComposer !== undefined;
-  const dragEnded = useRef(false);
   useEffect(() => {
     if (composing) eventDialog.current?.showModal();
   }, [composing]);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (showDetails && players.length === 0) onPage("players");
     if (selectedIndex >= players.length) onSelect(Math.max(0, players.length - 1));
-  }, [onSelect, players.length, selectedIndex]);
+  }, [onPage, players.length, selectedIndex, showDetails]);
 
   useEffect(() => {
     if (editingIndex !== undefined && editingIndex >= players.length) {
@@ -236,11 +231,8 @@ export function PuzzleWorkspace({ doc, dispatch, section, onSection }: Workspace
   };
 
   const beginRename = (index: number, name: string) => {
-    setDraggedIndex(undefined);
-    setDesktopDropIndex(undefined);
-    setTrashDropActive(false);
     onSelect(index);
-    setDetailsOpen(false);
+    if (showDetails) onPage("players");
     setEditingIndex(index);
     setDraftName(name);
   };
@@ -261,167 +253,8 @@ export function PuzzleWorkspace({ doc, dispatch, section, onSection }: Workspace
     setDraftName("");
   };
 
-  const clearDesktopSeatDrag = () => {
-    desktopDragOrigin.current = undefined;
-    desktopDragActive.current = false;
-    desktopDropIndexRef.current = undefined;
-    desktopTrashActive.current = false;
-    setDraggedIndex(undefined);
-    setDesktopDropIndex(undefined);
-    setDesktopDragOffset({ x: 0, y: 0 });
-    setTrashDropActive(false);
-  };
-
-  const startDesktopSeatDrag = (event: PointerEvent<HTMLElement>, index: number) => {
-    if (editingIndex === index) return;
-    const chart = event.currentTarget.closest<HTMLElement>(".seating-chart");
-    if (chart === null) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    dragEnded.current = false;
-    desktopDragOrigin.current = {
-      fromIndex: index,
-      startX: event.clientX,
-      startY: event.clientY,
-      seats: [...chart.querySelectorAll<HTMLElement>(".seat-button")].map((seat) => {
-        const rect = seat.getBoundingClientRect();
-        return {
-          index: Number(seat.dataset.seatIndex),
-          centerX: rect.left + rect.width / 2,
-          centerY: rect.top + rect.height / 2,
-        };
-      }),
-    };
-    desktopDragActive.current = false;
-    desktopDropIndexRef.current = index;
-    desktopTrashActive.current = false;
-  };
-
-  const moveDesktopSeatDrag = (event: PointerEvent<HTMLElement>) => {
-    const origin = desktopDragOrigin.current;
-    if (origin === undefined) return;
-    const offsetX = event.clientX - origin.startX;
-    const offsetY = event.clientY - origin.startY;
-    if (!desktopDragActive.current && Math.hypot(offsetX, offsetY) < DESKTOP_DRAG_THRESHOLD_PX) return;
-    event.preventDefault();
-    if (!desktopDragActive.current) {
-      desktopDragActive.current = true;
-      setDraggedIndex(origin.fromIndex);
-      setDesktopDropIndex(origin.fromIndex);
-    }
-    setDesktopDragOffset({ x: offsetX, y: offsetY });
-
-    const trashRect = document.querySelector<HTMLElement>(".seat-trash-zone")?.getBoundingClientRect();
-    const overTrash =
-      trashRect !== undefined &&
-      event.clientX >= trashRect.left &&
-      event.clientX <= trashRect.right &&
-      event.clientY >= trashRect.top &&
-      event.clientY <= trashRect.bottom;
-    desktopTrashActive.current = overTrash;
-    setTrashDropActive(overTrash);
-    if (overTrash) return;
-
-    const target = origin.seats.reduce<(typeof origin.seats)[number] | undefined>((closest, seat) => {
-      if (closest === undefined) return seat;
-      const distance = Math.hypot(seat.centerX - event.clientX, seat.centerY - event.clientY);
-      const closestDistance = Math.hypot(closest.centerX - event.clientX, closest.centerY - event.clientY);
-      return distance < closestDistance ? seat : closest;
-    }, undefined);
-    const toIndex = target?.index ?? origin.fromIndex;
-    desktopDropIndexRef.current = toIndex;
-    setDesktopDropIndex(toIndex);
-  };
-
-  const finishDesktopSeatDrag = (event: PointerEvent<HTMLElement>) => {
-    const origin = desktopDragOrigin.current;
-    if (origin === undefined) return;
-    if (!desktopDragActive.current) {
-      desktopDragOrigin.current = undefined;
-      return;
-    }
-    event.preventDefault();
-    moveDesktopSeatDrag(event);
-    const fromIndex = origin.fromIndex;
-    const toIndex = desktopDropIndexRef.current;
-    dragEnded.current = true;
-    const removePlayer = desktopTrashActive.current;
-    clearDesktopSeatDrag();
-    if (removePlayer) {
-      dispatch({ type: "removePlayer", index: fromIndex });
-      onSelect(Math.max(0, Math.min(fromIndex, players.length - 2)));
-      return;
-    }
-    if (toIndex === undefined || fromIndex === toIndex || toIndex < 0 || toIndex >= players.length) return;
-    dispatch({ type: "movePlayerTo", fromIndex, toIndex });
-    onSelect(toIndex);
-  };
-
-  const startMobileSeatDrag = (event: PointerEvent<HTMLButtonElement>, index: number) => {
-    if (editingIndex === index) return;
-    event.preventDefault();
-    const row = event.currentTarget.closest<HTMLElement>("[data-seat-index]");
-    const list = row?.closest<HTMLElement>(".mobile-player-list");
-    if (row === null || row === undefined || list === null || list === undefined) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const rowRect = row.getBoundingClientRect();
-    mobileDragOrigin.current = {
-      fromIndex: index,
-      startY: event.clientY,
-      rows: [...list.querySelectorAll<HTMLElement>("[data-seat-index]")].map((entry) => {
-        const rect = entry.getBoundingClientRect();
-        return { index: Number(entry.dataset.seatIndex), centerY: rect.top + rect.height / 2 };
-      }),
-    };
-    mobileDropIndex.current = index;
-    setMobileDragPreview({ fromIndex: index, toIndex: index, offsetY: 0, rowHeight: rowRect.height });
-    setDraggedIndex(index);
-    setTrashDropActive(false);
-  };
-
-  const moveMobileSeatDrag = (event: PointerEvent<HTMLElement>) => {
-    const origin = mobileDragOrigin.current;
-    if (origin === undefined) return;
-    event.preventDefault();
-    const target = origin.rows.reduce<(typeof origin.rows)[number] | undefined>((closest, row) => {
-      if (closest === undefined) return row;
-      return Math.abs(row.centerY - event.clientY) < Math.abs(closest.centerY - event.clientY) ? row : closest;
-    }, undefined);
-    const toIndex = target?.index ?? origin.fromIndex;
-    mobileDropIndex.current = toIndex;
-    setMobileDragPreview((current) =>
-      current === undefined ? current : { ...current, toIndex, offsetY: event.clientY - origin.startY },
-    );
-  };
-
-  const clearMobileSeatDrag = () => {
-    mobileDragOrigin.current = undefined;
-    mobileDropIndex.current = undefined;
-    setMobileDragPreview(undefined);
-    setDraggedIndex(undefined);
-  };
-
-  const finishMobileSeatDrag = (event: PointerEvent<HTMLElement>) => {
-    const origin = mobileDragOrigin.current;
-    if (origin === undefined) return;
-    event.preventDefault();
-    moveMobileSeatDrag(event);
-    const fromIndex = origin.fromIndex;
-    const toIndex = mobileDropIndex.current;
-    clearMobileSeatDrag();
-    if (
-      toIndex === undefined ||
-      !Number.isInteger(toIndex) ||
-      fromIndex === toIndex ||
-      toIndex < 0 ||
-      toIndex >= players.length
-    )
-      return;
-    dispatch({ type: "movePlayerTo", fromIndex, toIndex });
-    onSelect(toIndex);
-  };
-
   const handleSeatPointerUp = (event: PointerEvent<HTMLDivElement>, index: number, player: string) => {
-    if (desktopDragActive.current || event.pointerType === "mouse" || editingIndex === index) return;
+    if (!drag.isTap(event.pointerId) || event.pointerType === "mouse" || editingIndex === index) return;
     const now = Date.now();
     if (lastSeatTap.current.index === index && now - lastSeatTap.current.time <= DOUBLE_TAP_WINDOW_MS) {
       event.preventDefault();
@@ -447,9 +280,10 @@ export function PuzzleWorkspace({ doc, dispatch, section, onSection }: Workspace
       <section
         className="town-square"
         aria-label="Town square"
-        onPointerMove={moveDesktopSeatDrag}
-        onPointerUp={finishDesktopSeatDrag}
-        onPointerCancel={clearDesktopSeatDrag}
+        onPointerMove={drag.pointerMove}
+        onPointerUp={drag.up}
+        onPointerCancel={drag.cancel}
+        onLostPointerCapture={drag.cancel}
       >
         {!sheet && (
           <header className="board-header">
@@ -484,9 +318,9 @@ export function PuzzleWorkspace({ doc, dispatch, section, onSection }: Workspace
           role={sheet ? "region" : undefined}
           aria-label={sheet ? "Player claim summaries" : undefined}
         >
-          {draggedIndex !== undefined && view === "circle" && (
+          {desktop !== undefined && (
             <div
-              className={`seat-trash-zone${trashDropActive ? " drop-target" : ""}`}
+              className={`seat-trash-zone${desktop.overTrash ? " drop-target" : ""}`}
               aria-label="Trash zone for removing seats"
             >
               Remove seat
@@ -495,12 +329,7 @@ export function PuzzleWorkspace({ doc, dispatch, section, onSection }: Workspace
           {players.length === 0 && <p className="board-empty">Add a player to start the circle.</p>}
           {!sheet && view === "list" && (
             <section className="board-list" aria-label="Players in seating order">
-              <div
-                className={`mobile-player-list${mobileDragPreview === undefined ? "" : " drag-active"}`}
-                onPointerMove={moveMobileSeatDrag}
-                onPointerUp={finishMobileSeatDrag}
-                onPointerCancel={clearMobileSeatDrag}
-              >
+              <div className={`mobile-player-list${mobileDragPreview === undefined ? "" : " drag-active"}`}>
                 {players.map((player, index) => {
                   const claims = doc.claims.filter((claim) => claim.name === player);
                   const primaryClaim = claims.at(-1);
@@ -549,7 +378,7 @@ export function PuzzleWorkspace({ doc, dispatch, section, onSection }: Workspace
                         className="mobile-drag-handle"
                         aria-label={`Reorder ${player}`}
                         data-hint={`Drag to reorder ${player}.`}
-                        onPointerDown={(event) => startMobileSeatDrag(event, index)}
+                        onPointerDown={(event) => !isEditing && drag.down(event, index)}
                       >
                         ⋮⋮
                       </button>
@@ -635,10 +464,10 @@ export function PuzzleWorkspace({ doc, dispatch, section, onSection }: Workspace
                   const previewIndex = previewSeatIndex(index, draggedIndex, desktopDropIndex);
                   const seatStyle = {
                     ...seatPosition(previewIndex, players.length),
-                    ...(index === draggedIndex
+                    ...(index === draggedIndex && desktop
                       ? {
-                          "--desktop-drag-x": `${desktopDragOffset.x}px`,
-                          "--desktop-drag-y": `${desktopDragOffset.y}px`,
+                          "--desktop-drag-x": `${desktop.x}px`,
+                          "--desktop-drag-y": `${desktop.y}px`,
                         }
                       : {}),
                   } as CSSProperties;
@@ -659,13 +488,12 @@ export function PuzzleWorkspace({ doc, dispatch, section, onSection }: Workspace
                       style={seatStyle}
                       role="button"
                       tabIndex={0}
-                      onPointerDown={sheet ? undefined : (event) => startDesktopSeatDrag(event, index)}
+                      onPointerDown={sheet ? undefined : (event) => !isEditing && drag.down(event, index)}
                       onClick={
                         sheet
                           ? undefined
                           : () => {
-                              if (!dragEnded.current && !isEditing) onEdit(index);
-                              dragEnded.current = false;
+                              if (drag.allowClick() && !isEditing) onEdit(index);
                             }
                       }
                       onDoubleClick={sheet ? undefined : () => beginRename(index, player)}
@@ -778,7 +606,7 @@ export function PuzzleWorkspace({ doc, dispatch, section, onSection }: Workspace
           <RosterEditor
             doc={doc}
             dispatch={dispatch}
-            selectedIndex={detailsOpen ? selectedIndex : -1}
+            selectedIndex={showDetails ? selectedIndex : -1}
             onSelect={selectFromRoster}
             onEdit={onEdit}
             details={
@@ -786,7 +614,7 @@ export function PuzzleWorkspace({ doc, dispatch, section, onSection }: Workspace
                 doc={doc}
                 dispatch={dispatch}
                 selectedIndex={selectedIndex}
-                onSelect={selectFromRoster}
+                onSelect={pageReport}
                 onClose={closeClaims}
               />
             }

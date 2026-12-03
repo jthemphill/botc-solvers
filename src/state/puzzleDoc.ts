@@ -2,11 +2,14 @@ import { type Claim, type PuzzleDoc, type TimelineEventDoc, withoutName } from "
 import type { SerializableWorld, SolveSummary } from "../worker/protocol";
 import { scriptWithProtectedRoles, withProtectedScript } from "./scriptRoles";
 
+export type SolverState =
+  | { phase: "idle" | "waiting" | "running" }
+  | { phase: "done"; worlds: readonly SerializableWorld[]; summary: SolveSummary }
+  | { phase: "failed"; message: string };
+
 export interface PuzzleState {
   readonly doc: PuzzleDoc;
-  readonly solveResult?: readonly SerializableWorld[];
-  readonly solveError?: string;
-  readonly solveSummary?: SolveSummary;
+  readonly solver: SolverState;
 }
 
 export type PuzzleDocAction =
@@ -30,9 +33,8 @@ export type PuzzleDocAction =
 
 export type SolveAction =
   | { type: "solve"; status: "started"; doc: PuzzleDoc }
-  | { type: "solve"; status: "succeeded"; doc: PuzzleDoc; worlds: readonly SerializableWorld[]; summary?: SolveSummary }
-  | { type: "solve"; status: "failed"; doc: PuzzleDoc; message: string }
-  | { type: "solve"; status: "cleared"; doc: PuzzleDoc };
+  | { type: "solve"; status: "succeeded"; doc: PuzzleDoc; worlds: readonly SerializableWorld[]; summary: SolveSummary }
+  | { type: "solve"; status: "failed"; doc: PuzzleDoc; message: string };
 
 export type PuzzleAction = PuzzleDocAction | SolveAction;
 
@@ -43,9 +45,9 @@ export const initialDoc: PuzzleDoc = {
   claims: [],
 };
 
-export const initialState: PuzzleState = {
-  doc: initialDoc,
-};
+export function puzzleState(doc: PuzzleDoc): PuzzleState {
+  return { doc, solver: { phase: doc.players.length && doc.script.length ? "waiting" : "idle" } };
+}
 
 function defaultPlayerName(existing: readonly string[]): string {
   for (let index = existing.length + 1; ; index += 1) {
@@ -553,17 +555,17 @@ export function docReducer(state: PuzzleDoc, action: PuzzleDocAction): PuzzleDoc
 export function reducer(state: PuzzleState, action: PuzzleAction): PuzzleState {
   if (action.type === "solve") {
     if (action.doc !== state.doc) return state;
-    switch (action.status) {
-      case "started":
-      case "cleared":
-        return { doc: state.doc };
-      case "succeeded":
-        return { doc: state.doc, solveResult: action.worlds, solveSummary: action.summary };
-      case "failed":
-        return { doc: state.doc, solveError: action.message };
+    if (action.status === "started") {
+      return state.solver.phase === "waiting" ? { ...state, solver: { phase: "running" } } : state;
     }
+    if (state.solver.phase !== "running") return state;
+    const solver: SolverState =
+      action.status === "succeeded"
+        ? { phase: "done", worlds: action.worlds, summary: action.summary }
+        : { phase: "failed", message: action.message };
+    return { ...state, solver };
   }
 
   const doc = docReducer(state.doc, action);
-  return doc === state.doc ? state : { doc };
+  return doc === state.doc ? state : puzzleState(doc);
 }

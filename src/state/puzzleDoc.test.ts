@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { PuzzleDoc } from "../schema/puzzleDoc";
 import type { SerializableWorld } from "../worker/protocol";
-import { docReducer as reducer, reducer as puzzleReducer } from "./puzzleDoc";
+import { docReducer as reducer, reducer as puzzleReducer, puzzleState } from "./puzzleDoc";
 
 describe("puzzle document reducer", () => {
   test("claim roles are added to the protected script", () => {
@@ -442,17 +442,24 @@ describe("puzzle document reducer", () => {
       },
     ];
 
-    const solving = puzzleReducer({ doc }, { type: "solve", status: "started", doc });
-    const solved = puzzleReducer(solving, { type: "solve", status: "succeeded", doc, worlds });
+    const summary = {
+      status: "sat",
+      complete: true,
+      stopped: "exhausted",
+      projection: "initialCharacters",
+      buildMs: 0,
+      metrics: { variables: 0, clauses: 1, backendCalls: 1, finalizeMs: 0, solveMs: 0 },
+    } as const;
+    const solving = puzzleReducer(puzzleState(doc), { type: "solve", status: "started", doc });
+    const solved = puzzleReducer(solving, { type: "solve", status: "succeeded", doc, worlds, summary });
 
-    expect(solved.solveResult).toBe(worlds);
-    expect(solved.solveError).toBeUndefined();
+    expect(solved.solver).toEqual({ phase: "done", worlds, summary });
 
     const loaded = puzzleReducer(solving, { type: "load", doc: nextDoc });
-    const staleCompletion = puzzleReducer(loaded, { type: "solve", status: "succeeded", doc, worlds });
+    const staleCompletion = puzzleReducer(loaded, { type: "solve", status: "succeeded", doc, worlds, summary });
 
     expect(staleCompletion.doc.title).toBe("Second");
-    expect(staleCompletion.solveResult).toBeUndefined();
-    expect(staleCompletion.solveError).toBeUndefined();
+    expect(staleCompletion).toBe(loaded);
+    expect(staleCompletion.solver.phase).toBe("waiting");
   });
 });

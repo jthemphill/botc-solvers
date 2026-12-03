@@ -15,8 +15,8 @@ import { ImportExportBar } from "./components/ImportExportBar";
 import { PuzzleHeader } from "./components/PuzzleHeader";
 import { Tooltips } from "./components/Tooltips";
 import { ResultsView } from "./components/ResultsView";
-import { PuzzleWorkspace, type EditorSection } from "./components/SeatingChartEditor";
-import { reducer, type PuzzleState } from "./state/puzzleDoc";
+import { PuzzleWorkspace, type WorkspacePage, editorSection } from "./components/SeatingChartEditor";
+import { puzzleState, reducer, type PuzzleState } from "./state/puzzleDoc";
 import { useSolver } from "./state/useSolver";
 import { newDraftId, saveWorkspace, type Workspace } from "./workspace";
 
@@ -41,15 +41,16 @@ export function App({ initial }: { initial: Workspace }) {
 }
 
 function Studio({ initial, onOpen }: { initial: Workspace; onOpen: (puzzle: Workspace) => void }) {
-  const [state, dispatch] = useReducer(reducer, { doc: initial.doc });
+  const [state, dispatch] = useReducer(reducer, initial.doc, puzzleState);
   const { doc } = state;
-  const [section, setSection] = useState<EditorSection>(initial.source.kind === "example" ? "sheet" : "players");
+  const [page, setPage] = useState<WorkspacePage>(initial.source.kind === "example" ? "sheet" : "players");
+  const section = editorSection(page);
   const sheet = section === "sheet";
   const content = useRef<HTMLDivElement>(null);
   const [draftId] = useState(() => (initial.source.kind === "draft" ? initial.source.id : newDraftId()));
   const [saving, setSaving] = useState<"saving" | "saved" | "failed">("saving");
   const original = initial.doc === doc;
-  const { busy, solve, cancel } = useSolver();
+  const { solve, cancel } = useSolver();
 
   useEffect(() => {
     let active = true;
@@ -68,10 +69,7 @@ function Studio({ initial, onOpen }: { initial: Workspace; onOpen: (puzzle: Work
   }, [doc, draftId, initial, original]);
 
   useEffect(() => {
-    if (doc.players.length === 0 || doc.script.length === 0) {
-      dispatch({ type: "solve", status: "cleared", doc });
-      return;
-    }
+    if (doc.players.length === 0 || doc.script.length === 0) return;
 
     let active = true;
     const timer = window.setTimeout(() => {
@@ -119,7 +117,7 @@ function Studio({ initial, onOpen }: { initial: Workspace; onOpen: (puzzle: Work
                   aria-label={label}
                   aria-current={section === id ? "step" : undefined}
                   onClick={() => {
-                    setSection(id);
+                    setPage(id);
                     if (content.current && content.current.getBoundingClientRect().top < 0) {
                       content.current.scrollIntoView({ block: "start" });
                     }
@@ -154,8 +152,8 @@ function Studio({ initial, onOpen }: { initial: Workspace; onOpen: (puzzle: Work
               This browser couldn’t save the draft. Export JSON to keep a copy.
             </p>
           )}
-          <PuzzleWorkspace doc={doc} dispatch={dispatch} section={section} onSection={setSection} />
-          <SolutionCheck key={sheet ? "sheet" : "editor"} state={state} busy={busy} sheet={sheet} />
+          <PuzzleWorkspace doc={doc} dispatch={dispatch} page={page} onPage={setPage} />
+          <SolutionCheck key={sheet ? "sheet" : "editor"} state={state} sheet={sheet} />
         </div>
       </main>
       <Tooltips key={section} doc={doc} />
@@ -163,30 +161,28 @@ function Studio({ initial, onOpen }: { initial: Workspace; onOpen: (puzzle: Work
   );
 }
 
-function SolutionCheck({ state, busy, sheet }: { state: PuzzleState; busy: boolean; sheet: boolean }) {
+function SolutionCheck({ state, sheet }: { state: PuzzleState; sheet: boolean }) {
   const [open, setOpen] = useState(false);
   const covered = sheet && !open;
-  const { doc, solveResult, solveSummary, solveError } = state;
-  const empty = !doc.script.length || !doc.players.length;
-  const searching = !empty && !solveResult && !solveError;
+  const { doc, solver } = state;
   let heading = "Ready for clues";
   let description = "Add players and characters to start the solver.";
-  if (searching) {
+  if (solver.phase === "waiting" || solver.phase === "running") {
     heading = "Finding solutions…";
     description = "Checking the current puzzle.";
-  } else if (solveError) {
+  } else if (solver.phase === "failed") {
     heading = "Check the puzzle details";
-    description = solveError.split("\n")[0] ?? solveError;
-  } else if (solveSummary?.status === "unknown") {
-    heading = "Search incomplete";
-    description = solveSummary.reason ?? "The solver stopped before completing the search.";
-  } else if (solveResult) {
-    const count = solveResult.length;
-    if (count === 0) {
+    description = solver.message.split("\n")[0] ?? solver.message;
+  } else if (solver.phase === "done") {
+    const { worlds, summary } = solver;
+    if (summary.status === "unknown") {
+      heading = "Search incomplete";
+      description = summary.reason ?? "The solver stopped before completing the search.";
+    } else if (worlds.length === 0) {
       heading = "No matching solutions";
       description = "Review the script, claims, and events.";
     } else {
-      heading = `${count}${solveSummary?.stopped === "limit" ? "+" : ""} possible solution${count === 1 ? "" : "s"}`;
+      heading = `${worlds.length}${summary.stopped === "limit" ? "+" : ""} possible solution${worlds.length === 1 ? "" : "s"}`;
       description = "Based on the current clues and modeled rules.";
     }
   }
@@ -213,7 +209,7 @@ function SolutionCheck({ state, busy, sheet }: { state: PuzzleState; busy: boole
           data-hint={covered ? "Reveal possible starting characters. The solver has partial rule coverage." : undefined}
           aria-expanded={open}
           aria-controls="solutions-panel"
-          disabled={empty && !open}
+          disabled={solver.phase === "idle" && !open}
           onClick={(event) => {
             setOpen(!open);
             if (covered) {
@@ -234,16 +230,7 @@ function SolutionCheck({ state, busy, sheet }: { state: PuzzleState; busy: boole
         </button>
       </div>
       <div id="solutions-panel" hidden={!open}>
-        {open && (
-          <ResultsView
-            worlds={solveResult}
-            summary={solveSummary}
-            players={doc.players}
-            error={solveError}
-            busy={busy}
-            limit={SOLUTION_LIMIT}
-          />
-        )}
+        {open && <ResultsView solver={solver} players={doc.players} limit={SOLUTION_LIMIT} />}
       </div>
     </section>
   );
