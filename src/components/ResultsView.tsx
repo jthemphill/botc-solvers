@@ -1,18 +1,16 @@
 import styles from "./ResultsView.module.css";
 import { CharacterArt, characterColor } from "./CharacterArt";
-import type { SerializableWorld, SolveSummary } from "../worker/protocol";
+import type { SolverState } from "../state/puzzleDoc";
 
 interface Props {
-  summary?: SolveSummary;
-  worlds: readonly SerializableWorld[] | undefined;
+  solver: SolverState;
   players: readonly string[];
-  error: string | undefined;
-  busy?: boolean;
-  limit?: number;
+  limit: number;
 }
 
-export function ResultsView({ summary, worlds, players, error, busy = false, limit }: Props) {
-  if (error)
+export function ResultsView({ solver, players, limit }: Props) {
+  if (solver.phase === "failed") {
+    const error = solver.message;
     return (
       <div className={`${styles.root} results-view`}>
         <p className="error" role="alert">
@@ -28,39 +26,43 @@ export function ResultsView({ summary, worlds, players, error, busy = false, lim
         )}
       </div>
     );
-  if (worlds === undefined)
+  }
+  if (solver.phase !== "done")
     return (
       <div className={`${styles.root} results-view empty-results`}>
-        <p>{busy ? "Finding satisfying worlds…" : "Add a claimed or hidden role to generate solutions."}</p>
+        <p>
+          {solver.phase !== "idle"
+            ? "Finding satisfying worlds…"
+            : "Add a claimed or hidden role to generate solutions."}
+        </p>
       </div>
     );
+  const { worlds, summary } = solver;
   return (
     <div className={`${styles.root} results-view`}>
       <div className="results-count">
         Satisfying worlds: <strong>{worlds.length}</strong>
       </div>
-      {summary?.stopped === "limit" && limit !== undefined && (
+      {summary.stopped === "limit" && (
         <p className="results-limit">Showing the first {limit} solutions. The puzzle may have more.</p>
       )}
-      {summary?.status === "unknown" && <p role="status">Search incomplete: {summary.reason}</p>}
-      {worlds.length === 0 && summary?.status !== "unknown" && (
+      {summary.status === "unknown" && <p role="status">Search incomplete: {summary.reason}</p>}
+      {worlds.length === 0 && summary.status !== "unknown" && (
         <p>No worlds — the encoded constraints are unsatisfiable.</p>
       )}
-      {summary && (
-        <>
-          <p className="coverage-notice">
-            Rule coverage is incomplete. Night action order, life state, and victory rules have partial support.
-          </p>
-          <p>{summary.complete ? "All initial character assignments enumerated." : "Enumeration incomplete."}</p>
-          <details>
-            <summary>Search details</summary>
-            <p>
-              {summary.metrics.variables.toLocaleString()} variables · {summary.metrics.clauses.toLocaleString()}{" "}
-              clauses · {Math.round(summary.buildMs + summary.metrics.finalizeMs + summary.metrics.solveMs)} ms
-            </p>
-          </details>
-        </>
-      )}
+
+      <p className="coverage-notice">
+        Rule coverage is incomplete. Night action order, life state, and victory rules have partial support.
+      </p>
+      <p>{summary.complete ? "All initial character assignments enumerated." : "Enumeration incomplete."}</p>
+      <details>
+        <summary>Search details</summary>
+        <p>
+          {summary.metrics.variables.toLocaleString()} variables · {summary.metrics.clauses.toLocaleString()} clauses ·{" "}
+          {Math.round(summary.buildMs + summary.metrics.finalizeMs + summary.metrics.solveMs)} ms
+        </p>
+      </details>
+
       {worlds.map((w, i) => (
         <article key={i} className="solution-card">
           <header>

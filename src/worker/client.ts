@@ -19,7 +19,7 @@ export class SolverClient {
   private counter = 0;
   constructor(
     private readonly createWorker: () => SolverWorker,
-    private readonly busy: (value: boolean) => void,
+    private readonly busy?: (value: boolean) => void,
   ) {}
 
   cancel(): void {
@@ -29,7 +29,7 @@ export class SolverClient {
       this.worker?.terminate();
       this.worker = undefined;
       pending.reject(new DOMException("The solve was superseded.", "AbortError"));
-      this.busy(false);
+      this.busy?.(false);
     }
   }
   dispose(): void {
@@ -37,19 +37,19 @@ export class SolverClient {
     this.worker?.terminate();
     this.worker = undefined;
   }
-  solve(doc: PuzzleDoc, limit?: number): Promise<Solved> {
+  async solve(doc: PuzzleDoc, limit?: number): Promise<Solved> {
     this.cancel();
     this.worker ??= this.createWorker();
     const worker = this.worker;
     const id = ++this.counter;
-    this.busy(true);
+    this.busy?.(true);
     return new Promise((resolve, reject) => {
       this.pending = { id, resolve, reject };
       worker.onmessage = ({ data }) => {
         if (worker !== this.worker || this.pending?.id !== data.id) return;
         const pending = this.pending;
         this.pending = undefined;
-        this.busy(false);
+        this.busy?.(false);
         if (data.type === "solved") pending.resolve(data);
         else pending.reject(new Error(data.message));
       };
@@ -57,7 +57,7 @@ export class SolverClient {
         if (worker !== this.worker || this.pending?.id !== id) return;
         const pending = this.pending;
         this.pending = undefined;
-        this.busy(false);
+        this.busy?.(false);
         worker.terminate();
         this.worker = undefined;
         pending.reject(new Error(event.message || "Solver worker failed."));
@@ -66,7 +66,7 @@ export class SolverClient {
         worker.postMessage({ type: "solve", id, doc, limit });
       } catch (error) {
         this.pending = undefined;
-        this.busy(false);
+        this.busy?.(false);
         worker.terminate();
         this.worker = undefined;
         reject(error);
