@@ -1,3 +1,4 @@
+import { fixPoisoned } from "../model/health";
 import { beforeAll, expect, test } from "bun:test";
 import { buildFromDoc } from "./buildFromDoc";
 import { KissatBackend } from "../model/sat";
@@ -52,7 +53,7 @@ test("a Philosopher can send a Nightwatchman signal affected by Vortox", async (
 test("poison on the source prevents a signal, but poison on the recipient does not", async () => {
   for (const player of ["A", "B"]) {
     const game = build(scenario());
-    game.fixPoisoned(player, true, "night_1");
+    fixPoisoned(game, player, true, "night_1");
     expect(await game.solveAll()).toHaveLength(player === "A" ? 0 : 1);
   }
 });
@@ -113,7 +114,7 @@ test("a Nightwatchman cannot send a signal after dying on the previous day", asy
 test("poison on the Vortox restores correct Nightwatchman information", async () => {
   for (const shown of ["A", "C"]) {
     const game = build(scenario("Vortox", shown));
-    game.fixPoisoned("D", true, "night_1");
+    fixPoisoned(game, "D", true, "night_1");
     expect(await game.solveAll()).toHaveLength(shown === "A" ? 1 : 0);
   }
 });

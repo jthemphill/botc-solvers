@@ -1,7 +1,12 @@
+import { hasAbilityAt } from "../model/abilities";
+import { drunk, fixPoisoned, soberAndHealthy } from "../model/health";
+import { addInfoClaim } from "../model/info";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BOTCModel } from "../model/model";
+import type { CharacterName } from "../model/characters";
+import type { Game } from "../model/game";
+import { setPossibleActualRoles } from "../model/info";
 import { KissatBackend, type SatBackend } from "../model/sat";
 import type { PuzzleDoc } from "../schema/puzzleDoc";
 import { validatePuzzleDoc } from "../schema/validate";
@@ -13,7 +18,7 @@ function loadDoc(name: string) {
 
 type RoleConstraintFixture = {
   readonly name: string;
-  readonly roles: readonly string[];
+  readonly roles: readonly CharacterName[];
 };
 
 type RoleConstraintsFixture = {
@@ -35,11 +40,11 @@ function roleConstraints({
   return { possible, excluded };
 }
 
-function buildFromDoc(doc: TestPuzzleDoc, backend: SatBackend): BOTCModel {
+function buildFromDoc(doc: TestPuzzleDoc, backend: SatBackend): Game {
   const { roleConstraints: roleConstraintFixture, ...puzzleDoc } = doc;
   const game = buildPuzzleFromDoc(puzzleDoc, backend);
   for (const possible of roleConstraintFixture?.possible ?? []) {
-    if (possible.name && possible.roles.length > 0) game.setPossibleActualRoles(possible.name, possible.roles);
+    if (possible.name && possible.roles.length > 0) setPossibleActualRoles(game, possible.name, possible.roles);
   }
   for (const excluded of roleConstraintFixture?.excluded ?? []) {
     if (excluded.name) {
@@ -595,7 +600,7 @@ describe("buildFromDoc", () => {
       },
       backend,
     );
-    game.addTruth(game.soberAndHealthy("C", "night_2"));
+    game.addTruth(soberAndHealthy(game, "C", "night_2"));
 
     expect(await game.solveAll()).toHaveLength(1);
   });
@@ -705,7 +710,7 @@ describe("buildFromDoc", () => {
       },
       backend,
     );
-    game.addTruth(game.drunk("A", "night_1"));
+    game.addTruth(drunk(game, "A", "night_1"));
     const worlds = await game.solveAll();
 
     expect(worlds).toHaveLength(1);
@@ -1525,7 +1530,7 @@ describe("buildFromDoc", () => {
       },
       backend,
     );
-    game.addInfoClaim({
+    addInfoClaim(game, {
       player: "B",
       role: "Goon",
       timing: "day_1",
@@ -1625,7 +1630,7 @@ describe("buildFromDoc", () => {
       ],
     };
     const lyingGame = buildFromDoc(doc, backend);
-    lyingGame.addInfoClaim({
+    addInfoClaim(lyingGame, {
       player: "B",
       role: "Goon",
       timing: "day_1",
@@ -1634,7 +1639,7 @@ describe("buildFromDoc", () => {
     expect(await lyingGame.solveAll()).toEqual([]);
 
     const honestGame = buildFromDoc(doc, backend);
-    honestGame.addInfoClaim({
+    addInfoClaim(honestGame, {
       player: "B",
       role: "Goon",
       timing: "day_1",
@@ -2183,7 +2188,7 @@ describe("buildFromDoc", () => {
     expect(unchargedPoWorlds).toEqual([]);
   });
   test("a charged Po may target a player who died earlier that night", async () => {
-    const base = {
+    const base: TestPuzzleDoc = {
       players: ["A", "B", "C", "D", "E"],
       script: ["Po", "Chef", "Empath", "Gambler", "Steward"],
       setup: "none" as const,
@@ -2258,7 +2263,7 @@ describe("buildFromDoc", () => {
     expect(worlds).toHaveLength(1);
   });
   test("a Demon may sink a kill into a dead player, but not an unprotected living player", async () => {
-    const base = {
+    const base: TestPuzzleDoc = {
       players: ["A", "B", "C"],
       script: ["Imp", "Chef", "Empath"],
       setup: "none" as const,
@@ -2333,7 +2338,7 @@ describe("buildFromDoc", () => {
       },
       backend,
     );
-    game.fixPoisoned("A", true, "night_2");
+    fixPoisoned(game, "A", true, "night_2");
     const worlds = await game.solveAll();
     expect(worlds).toHaveLength(1);
     expect(worlds[0]?.poisonedByTiming.get("night_2")).toEqual(new Set(["A"]));
@@ -2810,7 +2815,7 @@ describe("buildFromDoc", () => {
     expect(worlds).toEqual([]);
   });
   test("puzzle timelines require the final observed state to have a living demon path", async () => {
-    const baseDoc = {
+    const baseDoc: TestPuzzleDoc = {
       players: ["A", "B", "C", "D", "E"],
       script: ["Imp", "Goblin", "Chef", "Empath", "Ravenkeeper"],
       roleConstraints: roleConstraints({
@@ -3023,7 +3028,7 @@ describe("buildFromDoc", () => {
       },
       backend,
     );
-    game.addTruth(game.hasAbilityAt("B", "Riot", "day_3"));
+    game.addTruth(hasAbilityAt(game, "B", "Riot", "day_3"));
     const worlds = await game.solveAll();
     expect(worlds).toHaveLength(1);
     expect(worlds[0]?.holder("Riot")).toBe("A");
@@ -3263,7 +3268,7 @@ describe("buildFromDoc", () => {
       },
       backend,
     );
-    game.fixPoisoned("B", true, "night_2");
+    fixPoisoned(game, "B", true, "night_2");
     const worlds = await game.solveAll();
     expect(worlds).toHaveLength(1);
     expect(worlds[0]?.isPoisoned("A", "night_2")).toBe(false);
@@ -3615,7 +3620,7 @@ describe("buildFromDoc", () => {
     expect(gamblerWorlds).toEqual([]);
   });
   test("Gambler outcomes are inferred from observed night deaths", async () => {
-    const base = {
+    const base: Omit<TestPuzzleDoc, "claims"> = {
       players: ["A", "B"],
       script: ["Gambler", "Chef", "Empath"],
       setup: "none" as const,
@@ -3960,7 +3965,7 @@ describe("buildFromDoc", () => {
     expect(worlds[0]?.isDrunk("C")).toBe(true);
   });
   test("Puzzlemaster guesses constrain learned Demon information", async () => {
-    const baseDoc = {
+    const baseDoc: Omit<TestPuzzleDoc, "claims"> = {
       players: ["A", "B", "C", "D"],
       script: ["Puzzlemaster", "Chef", "Empath", "Imp"],
       setup: "none" as const,
@@ -4094,7 +4099,7 @@ describe("buildFromDoc", () => {
     const worlds = await buildFromDoc(doc, backend).solveAll();
 
     expect(worlds).toHaveLength(1);
-    const expectedRoles: Record<string, string> = {
+    const expectedRoles: Record<string, CharacterName> = {
       Ada: "Godfather",
       Cora: "Moonchild",
       Drew: "Sailor",

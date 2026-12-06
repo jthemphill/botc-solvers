@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { PuzzleDoc } from "../schema/puzzleDoc";
+import type { PuzzleDoc, TimelineEventDoc } from "../schema/puzzleDoc";
 import { TimelineFacts } from "./timeline";
 
 const doc: PuzzleDoc = { players: ["A", "B", "C", "D"], script: [], claims: [] };
@@ -27,7 +27,7 @@ test("reported life and neighbors follow death and resurrection boundaries", () 
 });
 
 test("duplicate reports and renaming preserve observed life with seating intact", () => {
-  const event = { type: "nightDeath" as const, timing: "night_2", players: ["B"] };
+  const event: TimelineEventDoc = { type: "nightDeath", timing: "night_2", players: ["B"] };
   const once = new TimelineFacts({ ...doc, timeline: [event] });
   const twice = new TimelineFacts({ ...doc, timeline: [event, event] });
   const renamed = new TimelineFacts({

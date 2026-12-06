@@ -1,364 +1,138 @@
-import { CharacterType, type RoleRef } from "./core";
-import { BOTCModel, type BoolLike } from "./model";
+import type { CharacterName, CharacterType } from "./characters";
+import { Game, type Bool } from "./game";
+import { addXaanPoisoning } from "./effects";
 import type { SatBackend } from "./sat";
 
-const SETUP_TYPES = [
-  CharacterType.Townsfolk,
-  CharacterType.Outsider,
-  CharacterType.Minion,
-  CharacterType.Demon,
-] as const;
+const TYPES = ["townsfolk", "outsider", "minion", "demon"] as const;
+export type StandardSetupCounts = Readonly<Record<CharacterType, number>>;
 
-export type StandardSetupCounts = Readonly<Record<(typeof SETUP_TYPES)[number], number>>;
+/** The standard count of each character type for 5 to 15 players: Townsfolk, Outsider, Minion, Demon. */
+const STANDARD_ROWS: readonly (readonly [number, number, number, number])[] = [
+  [3, 0, 1, 1],
+  [3, 1, 1, 1],
+  [5, 0, 1, 1],
+  [5, 1, 1, 1],
+  [5, 2, 1, 1],
+  [7, 0, 2, 1],
+  [7, 1, 2, 1],
+  [7, 2, 2, 1],
+  [9, 0, 3, 1],
+  [9, 1, 3, 1],
+  [9, 2, 3, 1],
+];
+export const STANDARD_SETUP_COUNTS: ReadonlyMap<number, StandardSetupCounts> = new Map(
+  STANDARD_ROWS.map(([townsfolk, outsider, minion, demon], index) => [index + 5, { townsfolk, outsider, minion, demon }]),
+);
 
-export const STANDARD_SETUP_COUNTS = new Map<number, StandardSetupCounts>([
-  [
-    5,
-    {
-      [CharacterType.Townsfolk]: 3,
-      [CharacterType.Outsider]: 0,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    },
-  ],
-  [
-    6,
-    {
-      [CharacterType.Townsfolk]: 3,
-      [CharacterType.Outsider]: 1,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    },
-  ],
-  [
-    7,
-    {
-      [CharacterType.Townsfolk]: 5,
-      [CharacterType.Outsider]: 0,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    },
-  ],
-  [
-    8,
-    {
-      [CharacterType.Townsfolk]: 5,
-      [CharacterType.Outsider]: 1,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    },
-  ],
-  [
-    9,
-    {
-      [CharacterType.Townsfolk]: 5,
-      [CharacterType.Outsider]: 2,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    },
-  ],
-  [
-    10,
-    {
-      [CharacterType.Townsfolk]: 7,
-      [CharacterType.Outsider]: 0,
-      [CharacterType.Minion]: 2,
-      [CharacterType.Demon]: 1,
-    },
-  ],
-  [
-    11,
-    {
-      [CharacterType.Townsfolk]: 7,
-      [CharacterType.Outsider]: 1,
-      [CharacterType.Minion]: 2,
-      [CharacterType.Demon]: 1,
-    },
-  ],
-  [
-    12,
-    {
-      [CharacterType.Townsfolk]: 7,
-      [CharacterType.Outsider]: 2,
-      [CharacterType.Minion]: 2,
-      [CharacterType.Demon]: 1,
-    },
-  ],
-  [
-    13,
-    {
-      [CharacterType.Townsfolk]: 9,
-      [CharacterType.Outsider]: 0,
-      [CharacterType.Minion]: 3,
-      [CharacterType.Demon]: 1,
-    },
-  ],
-  [
-    14,
-    {
-      [CharacterType.Townsfolk]: 9,
-      [CharacterType.Outsider]: 1,
-      [CharacterType.Minion]: 3,
-      [CharacterType.Demon]: 1,
-    },
-  ],
-  [
-    15,
-    {
-      [CharacterType.Townsfolk]: 9,
-      [CharacterType.Outsider]: 2,
-      [CharacterType.Minion]: 3,
-      [CharacterType.Demon]: 1,
-    },
-  ],
-]);
-
-interface SetupModifier {
-  readonly roleName: string;
-  readonly activeWhenInPlay: boolean;
-  readonly deltas: readonly Partial<Record<CharacterType, number>>[];
-}
-
-const STANDARD_SETUP_MODIFIERS: readonly SetupModifier[] = [
-  {
-    roleName: "Baron",
-    activeWhenInPlay: true,
-    deltas: [
-      {
-        [CharacterType.Townsfolk]: -2,
-        [CharacterType.Outsider]: 2,
-      },
-    ],
-  },
-  {
-    roleName: "Fang Gu",
-    activeWhenInPlay: true,
-    deltas: [
-      {
-        [CharacterType.Townsfolk]: -1,
-        [CharacterType.Outsider]: 1,
-      },
-    ],
-  },
-  {
-    roleName: "Vigormortis",
-    activeWhenInPlay: true,
-    deltas: [
-      {
-        [CharacterType.Townsfolk]: 1,
-        [CharacterType.Outsider]: -1,
-      },
-    ],
-  },
-  {
-    roleName: "Godfather",
-    activeWhenInPlay: true,
-    deltas: [
-      {
-        [CharacterType.Townsfolk]: 1,
-        [CharacterType.Outsider]: -1,
-      },
-      {
-        [CharacterType.Townsfolk]: -1,
-        [CharacterType.Outsider]: 1,
-      },
-    ],
-  },
-  {
-    roleName: "Balloonist",
-    activeWhenInPlay: false,
-    deltas: [
-      {
-        [CharacterType.Townsfolk]: -1,
-        [CharacterType.Outsider]: 1,
-      },
-    ],
-  },
+/**
+ * A character that changes the Outsider count. Each entry of `shifts` is one permitted change.
+ * The Townsfolk count changes by the opposite number.
+ */
+type SetupModifier = { readonly role: CharacterName; readonly shifts: readonly number[]; readonly optional?: true };
+const MODIFIERS: readonly SetupModifier[] = [
+  { role: "Baron", shifts: [2] },
+  { role: "Fang Gu", shifts: [1] },
+  { role: "Vigormortis", shifts: [-1] },
+  { role: "Godfather", shifts: [-1, 1] },
+  // The Balloonist can add an Outsider.
+  { role: "Balloonist", shifts: [1], optional: true },
 ];
 
-export interface PuzzleSpec {
+export type PuzzleSpec = {
   readonly players: readonly string[];
-  readonly characters: readonly RoleRef[];
+  readonly script: readonly CharacterName[];
   readonly uniqueCharacters?: boolean;
   readonly setup?: "standard" | false;
-}
+};
 
-export function buildPuzzleModel(spec: PuzzleSpec, backend: SatBackend): BOTCModel {
-  const game = new BOTCModel(spec.players, {
-    characters: spec.characters,
-    uniqueCharacters: spec.uniqueCharacters,
-    backend,
-  });
-  if ((spec.setup ?? "standard") === "standard") applyStandardSetup(game);
+export function buildPuzzleModel(spec: PuzzleSpec, backend: SatBackend): Game {
+  const game = new Game(spec.players, { script: spec.script, uniqueCharacters: spec.uniqueCharacters, backend });
+  if (spec.setup !== false) applyStandardSetup(game);
+  addXaanPoisoning(game);
   return game;
 }
 
 export function standardSetupCounts(playerCount: number): StandardSetupCounts {
   const counts = STANDARD_SETUP_COUNTS.get(playerCount);
-  if (counts === undefined) {
+  if (counts === undefined)
     throw new Error(`Standard setup is only defined for 5-15 players, received ${playerCount}.`);
-  }
   return counts;
 }
 
-export function applyStandardSetup(game: BOTCModel): void {
-  const baseCounts = standardSetupCounts(game.players.length);
-  const scriptRoleNames = new Set([...game.characters.keys()]);
-  const modifiers = STANDARD_SETUP_MODIFIERS.filter((modifier) => scriptRoleNames.has(modifier.roleName));
-  if (scriptRoleNames.has("Marionette")) enforceMarionetteNeighborsDemon(game);
-
-  const kazaliInPlay = scriptRoleNames.has("Kazali") ? game.roleInPlay("Kazali") : undefined;
-  const xaanInPlay = scriptRoleNames.has("Xaan") ? game.roleInPlay("Xaan") : undefined;
-  const lordOfTyphonInPlay = scriptRoleNames.has("Lord of Typhon") ? game.roleInPlay("Lord of Typhon") : undefined;
-  const specialDemonConditions: BoolLike[] = [];
-  if (kazaliInPlay !== undefined) specialDemonConditions.push(kazaliInPlay);
-  if (xaanInPlay !== undefined) specialDemonConditions.push(xaanInPlay);
-  if (lordOfTyphonInPlay !== undefined) specialDemonConditions.push(lordOfTyphonInPlay);
-  const ordinarySetup =
-    specialDemonConditions.length === 0
-      ? undefined
-      : game.allOf(specialDemonConditions.map((condition) => negateBoolLike(condition)));
-
-  applyStandardSetupBranches(game, baseCounts, modifiers, ordinarySetup);
-  if (kazaliInPlay !== undefined) enforceVariableOutsiderSetup(game, baseCounts, kazaliInPlay);
-  if (xaanInPlay !== undefined) enforceVariableOutsiderSetup(game, baseCounts, xaanInPlay);
-  if (lordOfTyphonInPlay !== undefined) enforceLordOfTyphonSetup(game, baseCounts, lordOfTyphonInPlay);
+function playersOfType(game: Game, type: CharacterType): Bool[] {
+  return game.players.map((player) => game.hasCharacterType(player, type));
 }
 
-function enforceVariableOutsiderSetup(game: BOTCModel, baseCounts: StandardSetupCounts, condition: BoolLike): void {
-  const demonPlayers = game.players.map((player) => game.hasCharacterType(player, CharacterType.Demon));
-  const minionPlayers = game.players.map((player) => game.hasCharacterType(player, CharacterType.Minion));
-
-  game.addEnforcedExactlyN(demonPlayers, baseCounts[CharacterType.Demon], condition);
-  game.addEnforcedExactlyN(minionPlayers, baseCounts[CharacterType.Minion], condition);
-}
-
-function applyStandardSetupBranches(
-  game: BOTCModel,
-  baseCounts: StandardSetupCounts,
-  modifiers: readonly SetupModifier[],
-  baseCondition?: BoolLike,
-): void {
-  if (modifiers.length === 0) {
-    enforceSetupCounts(game, baseCounts, baseCondition);
-    return;
-  }
-
-  const branchCount = 1 << modifiers.length;
-  const activeVariables = new Map(
-    modifiers.map((modifier) => [modifier.roleName, setupModifierActive(game, modifier)] as const),
-  );
-  for (let mask = 0; mask < branchCount; mask += 1) {
-    const activeModifiers = modifiers.filter((_modifier, index) => (mask & (1 << index)) !== 0);
-    const condition = game.allOf([
-      ...(baseCondition === undefined ? [] : [baseCondition]),
-      ...modifiers.map((modifier, index) => {
-        const active = activeVariables.get(modifier.roleName) as BoolLike;
-        return (mask & (1 << index)) !== 0 ? active : negateBoolLike(active);
-      }),
-    ]);
-    const countOptions = adjustedSetupCountOptions(baseCounts, activeModifiers).filter((counts) =>
-      SETUP_TYPES.every((type) => counts[type] >= 0 && counts[type] <= game.players.length),
+export function applyStandardSetup(game: Game): void {
+  const base = standardSetupCounts(game.players.length);
+  for (const player of game.players)
+    game.addImplication(
+      game.actualIs(player, "Marionette"),
+      game.anyOf(game.neighbors(player).map((neighbor) => game.hasCharacterType(neighbor, "demon"))),
     );
-    if (countOptions.length === 0) {
-      game.addFalse(condition);
-      continue;
-    }
-    if (countOptions.length === 1) {
-      enforceSetupCounts(game, countOptions[0] as StandardSetupCounts, condition);
-      continue;
-    }
-    game.addImplication(condition, game.anyOf(countOptions.map((counts) => setupCountsMatch(game, counts))));
+  // These characters replace the standard counts with their own setup.
+  const kazali = game.roleInPlay("Kazali");
+  const xaan = game.roleInPlay("Xaan");
+  const lordOfTyphon = game.roleInPlay("Lord of Typhon");
+  const ordinary = game.allOf([kazali.not(), xaan.not(), lordOfTyphon.not()]);
+  applyModifierBranches(game, base, ordinary);
+  // The Kazali and the Xaan select the Outsider count.
+  for (const condition of [kazali, xaan]) {
+    game.addExactly(playersOfType(game, "demon"), base.demon, condition);
+    game.addExactly(playersOfType(game, "minion"), base.minion, condition);
+  }
+  game.addExactly(playersOfType(game, "demon"), 1, lordOfTyphon);
+  game.addExactly(playersOfType(game, "minion"), base.minion + 1, lordOfTyphon);
+  enforceLordOfTyphonLine(game, base.minion + 1);
+}
+
+/** For each set of active modifiers, the character counts agree with one permitted total change. */
+function applyModifierBranches(game: Game, base: StandardSetupCounts, ordinary: Bool): void {
+  const modifiers = MODIFIERS.filter((modifier) => game.has(modifier.role));
+  const active = modifiers.map((modifier) => modifierActive(game, modifier));
+  for (let mask = 0; mask < 1 << modifiers.length; mask += 1) {
+    const isActive = (index: number): boolean => (mask & (1 << index)) !== 0;
+    const condition = game.allOf([
+      ordinary,
+      ...active.map((variable, index) => (isActive(index) ? variable : variable.not())),
+    ]);
+    let shifts = [0];
+    for (const modifier of modifiers.filter((_, index) => isActive(index)))
+      shifts = [...new Set(shifts.flatMap((shift) => modifier.shifts.map((change) => shift + change)))];
+    const options = shifts
+      .map((shift) => ({ ...base, townsfolk: base.townsfolk - shift, outsider: base.outsider + shift }))
+      .filter((counts) => TYPES.every((type) => counts[type] >= 0 && counts[type] <= game.players.length));
+    const [only] = options;
+    if (only !== undefined && options.length === 1)
+      for (const type of TYPES) game.addExactly(playersOfType(game, type), only[type], condition);
+    else game.addImplication(condition, game.anyOf(options.map((counts) => countsMatch(game, counts))));
   }
 }
 
-function enforceLordOfTyphonSetup(game: BOTCModel, baseCounts: StandardSetupCounts, condition: BoolLike): void {
-  const demonPlayers = game.players.map((player) => game.hasCharacterType(player, CharacterType.Demon));
-  const minionPlayers = game.players.map((player) => game.hasCharacterType(player, CharacterType.Minion));
-  const minionCount = baseCounts[CharacterType.Minion] + 1;
-
-  game.addEnforcedExactlyN(demonPlayers, 1, condition);
-  game.addEnforcedExactlyN(minionPlayers, minionCount, condition);
-  enforceLordOfTyphonLine(game, minionCount, condition);
-}
-
-function enforceLordOfTyphonLine(game: BOTCModel, minionCount: number, condition: BoolLike): void {
-  for (const [playerIndex, player] of game.players.entries()) {
-    const playerIsLordOfTyphon = game.allOf([condition, game.actualIs(player, "Lord of Typhon")]);
-    const lineOptions = Array.from({ length: minionCount - 1 }, (_, index) => index + 1).map((leftCount) => {
-      const rightCount = minionCount - leftCount;
-      const minionSeats = [
-        ...Array.from(
-          { length: leftCount },
-          (_, offset) => game.players[(playerIndex - offset - 1 + game.players.length) % game.players.length] as string,
-        ),
-        ...Array.from(
-          { length: rightCount },
-          (_, offset) => game.players[(playerIndex + offset + 1) % game.players.length] as string,
-        ),
-      ];
-      return game.allOf(minionSeats.map((minion) => game.isMinion(minion)));
-    });
-    game.addImplication(playerIsLordOfTyphon, game.anyOf(lineOptions));
-  }
-}
-
-function enforceMarionetteNeighborsDemon(game: BOTCModel): void {
-  for (const player of game.players) {
-    const [left, right] = game.neighbors(player);
-    game.addImplication(game.actualIs(player, "Marionette"), game.anyOf([game.isDemon(left), game.isDemon(right)]));
-  }
-}
-
-function setupModifierActive(game: BOTCModel, modifier: SetupModifier): BoolLike {
-  const inPlay = game.roleInPlay(modifier.roleName);
-  if (modifier.activeWhenInPlay) return inPlay;
-
+function modifierActive(game: Game, modifier: SetupModifier): Bool {
+  const inPlay = game.roleInPlay(modifier.role);
+  if (modifier.optional !== true) return inPlay;
   const active = game.newBool();
   game.addImplication(active, inPlay);
   return active;
 }
 
-function negateBoolLike(value: BoolLike): BoolLike {
-  return typeof value === "number" ? -value : value.not();
+function countsMatch(game: Game, counts: StandardSetupCounts): Bool {
+  return game.allOf(TYPES.map((type) => game.boolSumEquals(playersOfType(game, type), counts[type])));
 }
 
-function adjustedSetupCountOptions(
-  baseCounts: StandardSetupCounts,
-  modifiers: readonly SetupModifier[],
-): readonly StandardSetupCounts[] {
-  let options: StandardSetupCounts[] = [{ ...baseCounts }];
-  for (const modifier of modifiers) {
-    options = options.flatMap((counts) =>
-      modifier.deltas.map(
-        (delta) =>
-          Object.fromEntries(
-            SETUP_TYPES.map((type) => [type, counts[type] + (delta[type] ?? 0)]),
-          ) as unknown as StandardSetupCounts,
-      ),
-    );
-  }
-  return [...new Map(options.map((counts) => [SETUP_TYPES.map((type) => counts[type]).join(","), counts])).values()];
-}
-
-function setupCountsMatch(game: BOTCModel, counts: StandardSetupCounts): BoolLike {
-  return game.allOf(
-    SETUP_TYPES.map((type) =>
-      game.boolSumEquals(
-        game.players.map((player) => game.hasCharacterType(player, type)),
-        counts[type],
-      ),
-    ),
-  );
-}
-
-function enforceSetupCounts(game: BOTCModel, counts: StandardSetupCounts, condition?: BoolLike): void {
-  for (const type of SETUP_TYPES) {
-    const playersOfType = game.players.map((player) => game.hasCharacterType(player, type));
-    if (condition === undefined) {
-      game.addExactlyN(playersOfType, counts[type]);
-    } else {
-      game.addEnforcedExactlyN(playersOfType, counts[type], condition);
-    }
+/** The Minions sit in one line with the Lord of Typhon. At least one Minion sits on each side. */
+function enforceLordOfTyphonLine(game: Game, minionCount: number): void {
+  const count = game.players.length;
+  for (const [index, player] of game.players.entries()) {
+    const lines = Array.from({ length: minionCount - 1 }, (_, left) => {
+      const offsets = Array.from({ length: minionCount }, (_ignored, seat) => seat - left - 1).map((offset) =>
+        offset >= 0 ? offset + 1 : offset,
+      );
+      return game.allOf(
+        offsets.map((offset) => game.hasCharacterType(game.players[(index + offset + count) % count] ?? "", "minion")),
+      );
+    });
+    game.addImplication(game.actualIs(player, "Lord of Typhon"), game.anyOf(lines));
   }
 }

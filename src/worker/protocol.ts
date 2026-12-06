@@ -1,6 +1,5 @@
-import type { SolveReport } from "../model/model";
-import type { TraceWitness } from "../model/trace";
-import type { ChoiceWitness } from "../model/actions";
+import type { SolveReport } from "../model/game";
+import type { ChoiceWitness, TraceWitness } from "../model/world";
 import type { PuzzleDoc } from "../schema/puzzleDoc";
 
 export interface SolveRequest {
@@ -15,7 +14,6 @@ export interface SerializableWorld {
   readonly actions?: readonly ChoiceWitness[];
   readonly actual: ReadonlyArray<readonly [string, string]>;
   readonly apparent: ReadonlyArray<readonly [string, string]>;
-  readonly poisoned: readonly string[];
   readonly drunk: readonly string[];
 }
 

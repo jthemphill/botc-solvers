@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildFromDoc } from "../builders/buildFromDoc";
-import type { Timing, World } from "../model/model";
+import type { Timing, World } from "../model/game";
 import { KissatBackend, type SatBackend } from "../model/sat";
 import { validatePuzzleDoc } from "../schema/validate";
 import { PUZZLE_EXAMPLES } from "./puzzleCatalog";

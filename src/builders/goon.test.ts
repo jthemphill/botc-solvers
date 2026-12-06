@@ -1,9 +1,10 @@
+import { drunk } from "../model/health";
 import { beforeAll, expect, test } from "bun:test";
 import { buildFromDoc } from "./buildFromDoc";
 import { KissatBackend } from "../model/sat";
 import { validatePuzzleDoc } from "../schema/validate";
 import { nightActionOrder } from "../model/nightOrder";
-import { ROLE_CLASSES } from "../model/roleRegistry";
+import { CHARACTERS, CHARACTER_NAMES } from "../model/characters";
 
 let backend: KissatBackend;
 beforeAll(async () => {
@@ -187,9 +188,7 @@ test("Goon results do not change with new names, duplicate reports, or redundant
 });
 
 // The tests below use the player choices of all characters that choose players at night.
-const CHOOSING_ROLES = [...ROLE_CLASSES.values()]
-  .filter((role) => role.nightChoice !== undefined)
-  .map((role) => role.roleName);
+const CHOOSING_ROLES = CHARACTER_NAMES.filter((role) => CHARACTERS[role].choice !== undefined);
 
 function chooserTable(role: string, outsider = "Goon"): Options & { readonly roles: readonly string[] } {
   // The chooser dies on night 2 when its ability needs that death. If not, the Imp kills the Empath.
@@ -202,7 +201,7 @@ function chooserTable(role: string, outsider = "Goon"): Options & { readonly rol
 
 async function worldCountWithDrunk(doc: Scenario, player: string, timing: "night_1" | "night_2"): Promise<number> {
   const game = build(doc);
-  game.addTruth(game.drunk(player, timing));
+  game.addTruth(drunk(game, player, timing));
   return (await game.solveAll()).length;
 }
 

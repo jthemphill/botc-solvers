@@ -1,9 +1,10 @@
+import { hasAbilityAt } from "../model/abilities";
 import { select } from "../model/actions";
-import { roleNightChoice } from "../model/core";
-import type { BoolLike, BOTCModel, Timing } from "../model/model";
+import { CHARACTERS, type CharacterName } from "../model/characters";
+import type { Bool, Game, Timing } from "../model/game";
 import { nightActionOrder } from "../model/nightOrder";
-import { type Claim, claimRoleName, type PuzzleDoc } from "../schema/puzzleDoc";
-import { resolveRoleRef } from "./roleRef";
+import type { Claim, PuzzleDoc } from "../schema/puzzleDoc";
+import { claimRole } from "./claims";
 import type { TimelineFacts } from "./timeline";
 
 interface ChoiceDoc extends PuzzleDoc {
@@ -11,7 +12,7 @@ interface ChoiceDoc extends PuzzleDoc {
 }
 
 interface ReportedChoice {
-  readonly role: string;
+  readonly role: CharacterName;
   readonly timing: string | undefined;
   readonly players: readonly string[];
 }
@@ -31,7 +32,7 @@ function playersIn(entry: Readonly<Record<string, unknown>>): readonly string[] 
  */
 function reportedChoices(claim: Claim): readonly ReportedChoice[] {
   const fields = claim as unknown as Readonly<Record<string, unknown>>;
-  const role = claimRoleName(claim.type);
+  const role = claimRole(claim.type);
   const lists = ["checks", "choices", "guesses"].flatMap((field) =>
     Array.isArray(fields[field]) ? [fields[field]] : [],
   );
@@ -53,9 +54,9 @@ function reportedChoices(claim: Claim): readonly ReportedChoice[] {
  * Characters with other choice variables register their own choice actions.
  */
 export function generateNightChoices(
-  game: BOTCModel,
+  game: Game,
   doc: ChoiceDoc,
-  diesBeforeInformation: (player: string, timing: Timing) => BoolLike,
+  diesBeforeInformation: (player: string, timing: Timing) => Bool,
 ): void {
   const reports = new Map<string, Set<string>>();
   for (const claim of doc.claims)
@@ -68,9 +69,9 @@ export function generateNightChoices(
     }
 
   for (const role of doc.script) {
-    const rule = roleNightChoice(resolveRoleRef(role));
+    const rule = CHARACTERS[role].choice;
     if (rule === undefined) continue;
-    const usesByActor = new Map<string, BoolLike[]>();
+    const usesByActor = new Map<string, Bool[]>();
     for (const timing of doc.facts.nights) {
       if (rule.nights === "exceptFirst" && timing === "night_1") continue;
       // A Demon kill occurs before the actions of the characters that follow the Moonchild in the night order.
@@ -82,9 +83,9 @@ export function generateNightChoices(
             : actsAfterKills
               ? game.not(diesBeforeInformation(actor, timing))
               : game.constantBool(true);
-        const canAct = game.allOf([game.hasAbilityAt(actor, role, timing), scheduled]);
+        const canAct = game.allOf([hasAbilityAt(game, actor, role, timing), scheduled]);
         const reported = reports.get(JSON.stringify([actor, role, timing]));
-        let acts: BoolLike = canAct;
+        let acts: Bool = canAct;
         if (rule.once === true && reported === undefined) {
           acts = game.newBool();
           game.addImplication(acts, canAct);
@@ -105,6 +106,6 @@ export function generateNightChoices(
         });
       }
     }
-    for (const uses of usesByActor.values()) game.addEnforcedAtMostN(uses, 1, game.constantBool(true));
+    for (const uses of usesByActor.values()) game.addAtMost(uses, 1);
   }
 }

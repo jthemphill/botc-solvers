@@ -1,7 +1,10 @@
+import type { CharacterName } from "../model/characters";
+import type { Timing } from "../model/timing";
+
 export interface PuzzleDoc {
   readonly title?: string;
   readonly players: readonly string[];
-  readonly script: readonly string[];
+  readonly script: readonly CharacterName[];
   readonly setup?: "standard" | "none" | "atheist";
   readonly uniqueCharacters?: boolean;
   readonly noKillSinking?: boolean;
@@ -28,7 +31,7 @@ export type TimelineEventType =
   | "doomsayerDeath";
 
 export interface TimelineEventDoc {
-  readonly timing: string;
+  readonly timing: Timing;
   readonly type: TimelineEventType;
   readonly players: readonly string[];
   readonly caller?: string;
@@ -109,12 +112,12 @@ export type Claim =
 
 interface BaseClaim {
   /** Role claims use the initial character by default. This field gives the phase of a later character claim. */
-  readonly roleTiming?: string;
+  readonly roleTiming?: Timing;
   readonly source?: string;
   readonly name: string;
-  readonly timing?: string;
+  readonly timing?: Timing;
   readonly alignment?: "good" | "evil";
-  readonly possibleActualRoles?: readonly string[];
+  readonly possibleActualRoles?: readonly CharacterName[];
   readonly heardWidowCall?: boolean;
   readonly knownEvilTwin?: string;
   readonly nightwatchmanPings?: readonly NightwatchmanPingDoc[];
@@ -123,18 +126,18 @@ interface BaseClaim {
 
 export interface NightwatchmanPingDoc {
   readonly player: string;
-  readonly timing: string;
+  readonly timing: Timing;
 }
 
 export interface CustomInfoStatementDoc {
-  readonly timing?: string;
-  readonly role?: string;
+  readonly timing?: Timing;
+  readonly role?: CharacterName;
   readonly expression?: string;
 }
 
 export interface AcrobatChoiceDoc {
   readonly player: string;
-  readonly timing?: string;
+  readonly timing?: Timing;
   readonly died: boolean;
 }
 
@@ -150,19 +153,19 @@ export interface AssassinClaim extends BaseClaim {
 
 export interface InvestigatorClaim extends BaseClaim {
   readonly type: "Investigator";
-  readonly role?: string;
+  readonly role?: CharacterName;
   readonly among: readonly string[];
 }
 
 export interface LibrarianClaim extends BaseClaim {
   readonly type: "Librarian";
-  readonly role?: string;
+  readonly role?: CharacterName;
   readonly among?: readonly string[];
 }
 
 export interface WasherwomanClaim extends BaseClaim {
   readonly type: "Washerwoman";
-  readonly role?: string;
+  readonly role?: CharacterName;
   readonly among: readonly string[];
 }
 
@@ -175,7 +178,7 @@ export interface ChambermaidCheckDoc {
   readonly left: string;
   readonly right: string;
   readonly count: number;
-  readonly timing?: string;
+  readonly timing?: Timing;
 }
 
 export interface ChambermaidClaim extends BaseClaim {
@@ -190,7 +193,7 @@ export interface EmpathClaim extends BaseClaim {
 
 export interface ExorcistChoiceDoc {
   readonly player: string;
-  readonly timing?: string;
+  readonly timing?: Timing;
 }
 
 export interface ExorcistClaim extends BaseClaim {
@@ -200,7 +203,7 @@ export interface ExorcistClaim extends BaseClaim {
 
 export interface InnkeeperChoiceDoc {
   readonly players: readonly string[];
-  readonly timing?: string;
+  readonly timing?: Timing;
 }
 
 export interface InnkeeperClaim extends BaseClaim {
@@ -210,7 +213,7 @@ export interface InnkeeperClaim extends BaseClaim {
 
 export interface NightlyPlayerChoiceDoc {
   readonly player: string;
-  readonly timing?: string;
+  readonly timing?: Timing;
 }
 
 export interface DevilsAdvocateClaim extends BaseClaim {
@@ -226,17 +229,17 @@ export interface SailorClaim extends BaseClaim {
 export interface GrandmotherClaim extends BaseClaim {
   readonly type: "Grandmother";
   readonly grandchild?: string;
-  readonly role?: string;
+  readonly role?: CharacterName;
 }
 
 export interface GodfatherClaim extends BaseClaim {
   readonly type: "Godfather";
-  readonly outsiderRoles?: readonly string[];
+  readonly outsiderRoles?: readonly CharacterName[];
   readonly choices?: readonly NightlyPlayerChoiceDoc[];
 }
 
 export interface GoonAlignmentDoc {
-  readonly timing: string;
+  readonly timing: Timing;
   readonly alignment: "good" | "evil";
 }
 
@@ -255,11 +258,11 @@ export interface FortuneTellerCheckDoc {
   readonly left: string;
   readonly right: string;
   readonly yes: boolean;
-  readonly timing?: string;
+  readonly timing?: Timing;
 }
 
 export interface FlowergirlVoteDoc {
-  readonly timing: string;
+  readonly timing: Timing;
   readonly voters: readonly string[];
   readonly demonVoted: boolean;
 }
@@ -277,12 +280,12 @@ export interface FortuneTellerClaim extends BaseClaim {
 export interface UndertakerClaim extends BaseClaim {
   readonly type: "Undertaker";
   readonly player?: string;
-  readonly role?: string;
+  readonly role?: CharacterName;
 }
 
 export interface LegionaryCountDoc {
   readonly count: number;
-  readonly timing?: string;
+  readonly timing?: Timing;
   readonly alivePlayers?: readonly string[];
 }
 
@@ -320,8 +323,8 @@ export interface KnightClaim extends BaseClaim {
 
 export interface GamblerGuessDoc {
   readonly player: string;
-  readonly role: string;
-  readonly timing?: string;
+  readonly role: CharacterName;
+  readonly timing?: Timing;
 }
 
 export interface GamblerClaim extends BaseClaim {
@@ -331,7 +334,7 @@ export interface GamblerClaim extends BaseClaim {
 
 export interface GossipStatementDoc {
   readonly expression: string;
-  readonly timing?: string;
+  readonly timing?: Timing;
 }
 
 export interface GossipClaim extends BaseClaim {
@@ -344,7 +347,7 @@ export type GainedAbilityDoc = Claim extends infer C ? (C extends Claim ? Omit<C
 
 export interface PhilosopherClaim extends BaseClaim {
   readonly type: "Philosopher";
-  readonly role?: string;
+  readonly role?: CharacterName;
   /** The reports from the ability of the chosen character. */
   readonly gained?: GainedAbilityDoc;
 }
@@ -377,7 +380,7 @@ export function structuredClaimTypeForRole(role: string): Claim["type"] | undefi
 
 export interface PrincessNominationDoc {
   readonly player: string;
-  readonly timing?: string;
+  readonly timing?: Timing;
 }
 
 export interface PrincessClaim extends BaseClaim {
@@ -388,7 +391,7 @@ export interface PrincessClaim extends BaseClaim {
 export interface ProdigyCheckDoc {
   readonly chosen: string;
   readonly learned: string;
-  readonly timing?: string;
+  readonly timing?: Timing;
 }
 
 export interface ProdigyClaim extends BaseClaim {
@@ -399,7 +402,7 @@ export interface ProdigyClaim extends BaseClaim {
 export interface PuzzlemasterGuessDoc {
   readonly player: string;
   readonly learnedDemon: string;
-  readonly timing?: string;
+  readonly timing?: Timing;
 }
 
 export interface PuzzlemasterClaim extends BaseClaim {
@@ -415,14 +418,14 @@ export interface SeamstressClaim extends BaseClaim {
 
 export interface JugglerClaim extends BaseClaim {
   readonly type: "Juggler";
-  readonly guesses: Readonly<Record<string, string>>;
+  readonly guesses: Readonly<Record<string, CharacterName>>;
   readonly correctCount?: number;
 }
 
 export interface DreamerClaim extends BaseClaim {
   readonly type: "Dreamer";
   readonly player?: string;
-  readonly roles: readonly string[];
+  readonly roles: readonly CharacterName[];
 }
 
 export interface ShugenjaClaim extends BaseClaim {
@@ -437,12 +440,12 @@ export interface ClockmakerClaim extends BaseClaim {
 
 export interface CourtierClaim extends BaseClaim {
   readonly type: "Courtier";
-  readonly role?: string;
-  readonly drunkTimings?: readonly string[];
+  readonly role?: CharacterName;
+  readonly drunkTimings?: readonly Timing[];
 }
 
 export interface MathematicianCountDoc {
-  readonly timing: string;
+  readonly timing: Timing;
   readonly count: number;
 }
 
@@ -452,7 +455,7 @@ export interface MathematicianClaim extends BaseClaim {
 }
 
 export interface TownCrierCheckDoc {
-  readonly timing: string;
+  readonly timing: Timing;
   readonly nominators: readonly string[];
   readonly minionNominated: boolean;
 }
@@ -465,7 +468,7 @@ export interface TownCrierClaim extends BaseClaim {
 export interface RavenkeeperClaim extends BaseClaim {
   readonly type: "Ravenkeeper";
   readonly player?: string;
-  readonly role?: string;
+  readonly role?: CharacterName;
 }
 
 export interface SageClaim extends BaseClaim {
@@ -483,7 +486,7 @@ export interface SlayerClaim extends BaseClaim {
 export interface SnakeCharmerCheckDoc {
   readonly player: string;
   readonly demon: boolean;
-  readonly timing: string;
+  readonly timing: Timing;
 }
 
 export interface SnakeCharmerClaim extends BaseClaim {
@@ -494,7 +497,7 @@ export interface SnakeCharmerClaim extends BaseClaim {
 export interface VillageIdiotCheckDoc {
   readonly player: string;
   readonly good: boolean;
-  readonly timing?: string;
+  readonly timing?: Timing;
 }
 
 export interface VillageIdiotClaim extends BaseClaim {

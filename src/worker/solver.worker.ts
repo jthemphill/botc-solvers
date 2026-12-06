@@ -1,5 +1,5 @@
 import { buildFromDoc } from "../builders/buildFromDoc";
-import type { World } from "../model/model";
+import type { World } from "../model/game";
 import type { SerializableWorld, SolveRequest, SolveResponse } from "./protocol";
 import { loadKissat } from "./wasmLoader";
 
@@ -9,7 +9,6 @@ function serializeWorld(w: World): SerializableWorld {
     trace: w.trace,
     actions: w.actions,
     apparent: [...w.apparent.entries()],
-    poisoned: [...w.poisoned],
     drunk: [...w.drunk],
   };
 }

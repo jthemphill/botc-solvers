@@ -1,5 +1,7 @@
-import type { BoolVar } from "../model/boolean";
-import type { BoolLike, BOTCModel, Timing } from "../model/model";
+import { abilityChoices, hasAbilityAt } from "../model/abilities";
+import type { CharacterName } from "../model/characters";
+import { addDrunkSource } from "../model/health";
+import type { Bool, Game, Timing } from "../model/game";
 import { nightActionOrder } from "../model/nightOrder";
 import { previousNight } from "../model/timing";
 import type { PuzzleDoc } from "../schema/puzzleDoc";
@@ -23,11 +25,11 @@ function dayOf(night: Timing): Timing {
  */
 export class GoonRule {
   readonly inPlay: boolean;
-  private readonly firstChoices = new Map<string, BoolVar>();
-  private readonly goodAt = new Map<string, BoolVar>();
+  private readonly firstChoices = new Map<string, Bool>();
+  private readonly goodAt = new Map<string, Bool>();
 
   constructor(
-    private readonly game: BOTCModel,
+    private readonly game: Game,
     private readonly doc: GoonDoc,
   ) {
     this.inPlay = doc.script.includes("Goon") && doc.setup !== "atheist";
@@ -42,26 +44,26 @@ export class GoonRule {
   }
 
   /** Is true when the actor is the first player that chooses the Goon on this night. */
-  firstChoiceBy(actor: string, night: Timing): BoolLike {
+  firstChoiceBy(actor: string, night: Timing): Bool {
     if (!this.inPlay) return this.game.constantBool(false);
     const key = `${actor}\u0000${night}`;
     let first = this.firstChoices.get(key);
     if (first === undefined) {
       first = this.game.newBool();
       this.firstChoices.set(key, first);
-      this.game.addTimedDrunkSource(actor, [night, dayOf(night)], first);
+      addDrunkSource(this.game, actor, [night, dayOf(night)], first);
     }
     return first;
   }
 
   /** Is true when a holder of the role is the first player that chooses the Goon on this night. */
-  firstChoiceByRole(role: string, night: Timing): BoolLike {
+  firstChoiceByRole(role: CharacterName, night: Timing): Bool {
     if (!this.inPlay) return this.game.constantBool(false);
     return this.game.anyOf(
       this.doc.facts
         .livingAt(night)
         .map((actor) =>
-          this.game.allOf([this.firstChoiceBy(actor, night), this.game.hasAbilityAt(actor, role, night)]),
+          this.game.allOf([this.firstChoiceBy(actor, night), hasAbilityAt(this.game, actor, role, night)]),
         ),
     );
   }
@@ -72,8 +74,7 @@ export class GoonRule {
     const { game, doc } = this;
     for (const night of doc.facts.nights) {
       const living = new Set(doc.facts.livingAt(night));
-      const choices = game
-        .abilityChoices()
+      const choices = abilityChoices(game)
         .filter((action) => action.timing === night)
         .map((action) => ({ action, order: nightActionOrder(action.ability, night) }))
         .sort((left, right) => left.order - right.order)
@@ -83,11 +84,11 @@ export class GoonRule {
             .map(([target, chosen]) => ({ actor: action.actor, target, chosen })),
         );
 
-      const firstByActor = new Map<string, BoolLike[]>();
-      const firstByGoon = new Map<string, { actor: string; first: BoolLike }[]>();
-      let chosenEarlier: BoolLike = game.constantBool(false);
+      const firstByActor = new Map<string, Bool[]>();
+      const firstByGoon = new Map<string, { actor: string; first: Bool }[]>();
+      let chosenEarlier: Bool = game.constantBool(false);
       for (const choice of choices) {
-        const choosesGoon = game.allOf([choice.chosen, game.hasAbilityAt(choice.target, "Goon", night)]);
+        const choosesGoon = game.allOf([choice.chosen, hasAbilityAt(game, choice.target, "Goon", night)]);
         const first = game.allOf([choosesGoon, game.not(chosenEarlier)]);
         chosenEarlier = game.anyOf([chosenEarlier, choosesGoon]);
         firstByActor.set(choice.actor, [...(firstByActor.get(choice.actor) ?? []), first]);
@@ -101,7 +102,7 @@ export class GoonRule {
       }
 
       const priorNight = previousNight(night);
-      const wasGood = (player: string): BoolLike =>
+      const wasGood = (player: string): Bool =>
         priorNight === undefined ? game.isGood(player) : game.isGoodAt(player, priorNight);
       for (const player of doc.players) {
         const firstChoices = firstByGoon.get(player) ?? [];
@@ -110,7 +111,7 @@ export class GoonRule {
           firstChoices.map(({ actor, first }) => game.allOf([first, game.not(wasGood(actor))])),
         );
         game.equate(
-          this.goodAt.get(`${player}\u0000${night}`) as BoolVar,
+          this.goodAt.get(`${player}\u0000${night}`) as Bool,
           game.anyOf([turnsGood, game.allOf([wasGood(player), game.not(turnsEvil)])]),
         );
       }

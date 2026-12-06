@@ -1,12 +1,12 @@
-import { type BooleanConstraints, type BoolLike } from "../model/boolean";
+import type { Bool, Formula } from "../model/formula";
 import { previousNight, type Timing } from "../model/timing";
 import type { DeathAssignments } from "./nightDeaths";
 
 export class PoChoices {
-  private readonly choices = new Map<Timing, BoolLike>();
-  constructor(private readonly game: BooleanConstraints) {}
+  private readonly choices = new Map<Timing, Bool>();
+  constructor(private readonly game: Formula) {}
 
-  chargedAt(timing: Timing): BoolLike {
+  chargedAt(timing: Timing): Bool {
     const { game } = this;
     const priorNight = previousNight(timing);
     const priorPoChoice = priorNight === undefined ? undefined : this.choices.get(priorNight);
@@ -15,16 +15,16 @@ export class PoChoices {
       : game.not(priorPoChoice ?? game.constantBool(false));
   }
 
-  record(timing: Timing, resolution: DeathAssignments, canChoose: BoolLike): void {
+  record(timing: Timing, resolution: DeathAssignments, canChoose: Bool): void {
     const { game } = this;
     const poSources = [...resolution.bySource.keys()].filter((source) => source.kind === "po");
     const poKillAssignments = poSources.flatMap((source) => resolution.bySource.get(source) ?? []);
     const poDeathAssigned = game.anyOf(poKillAssignments);
-    const poSourceAvailable = game.anyOf(poSources.map((source) => resolution.available.get(source) as BoolLike));
+    const poSourceAvailable = game.anyOf(poSources.map((source) => resolution.available.get(source) as Bool));
     const chargedPoAvailable = game.anyOf(
       poSources
         .filter((source) => source.targetCountWhenAvailable === 3)
-        .map((source) => resolution.available.get(source) as BoolLike),
+        .map((source) => resolution.available.get(source) as Bool),
     );
     const poNonDeathTargetAvailable = game.anyOf(
       poSources.flatMap((source) => resolution.nonDeathTargets.get(source) ?? []),

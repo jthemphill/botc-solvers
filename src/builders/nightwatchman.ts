@@ -1,5 +1,7 @@
-import { choose, type ChoiceAction } from "../model/actions";
-import type { BoolLike, BOTCModel, Timing } from "../model/model";
+import { enforceAbilityUseLimit, hasAbilityAt } from "../model/abilities";
+import { roleSoberAndHealthyAt, soberAndHealthy } from "../model/health";
+import { choose } from "../model/actions";
+import type { Bool, ChoiceAction, Game, Timing } from "../model/game";
 import { timingOrder } from "../model/timing";
 import type { PuzzleDoc } from "../schema/puzzleDoc";
 import type { BuildClaim } from "./philosopher";
@@ -15,52 +17,45 @@ interface Signal {
 // https://wiki.bloodontheclocktower.com/index.php?title=Nightwatchman&oldid=2827
 // https://wiki.bloodontheclocktower.com/index.php?title=Vortox&oldid=3017
 export function applyNightwatchmanActions(
-  game: BOTCModel,
+  game: Game,
   doc: Omit<PuzzleDoc, "claims"> & { readonly claims: readonly BuildClaim[] },
   facts: TimelineFacts,
 ): void {
   const signals = new Map<Timing, Map<string, Signal>>();
   if (doc.script.includes("Nightwatchman")) {
-    game.withProvenance(
-      {
-        kind: "rule",
-        id: "Nightwatchman.signals",
-        source: "https://wiki.bloodontheclocktower.com/index.php?title=Nightwatchman&oldid=2827",
-      },
-      () => {
-        for (const timing of facts.nights) {
-          const byActor = new Map<string, Signal>();
-          signals.set(timing, byActor);
-          const vortox = doc.script.includes("Vortox")
-            ? game.roleSoberAndHealthyAt("Vortox", timing)
-            : game.constantBool(false);
-          for (const actor of facts.livingAt(timing)) {
-            const used = game.newBool();
-            game.addImplication(used, game.hasAbilityAt(actor, "Nightwatchman", timing));
-            const target = choose(
-              game,
-              { rule: "Nightwatchman:target", actor, timing, active: used, count: 1, ability: "Nightwatchman" },
-              doc.players,
-            );
-            game.registerAbilityUse(actor, "Nightwatchman", timing, used);
-            const sends = game.allOf([used, game.soberAndHealthy(actor, timing)]);
-            const shown = choose(
-              game,
-              { rule: "Nightwatchman:shown", actor, timing, active: sends, count: 1 },
-              doc.players,
-            );
-            game.addImplication(game.allOf([sends, vortox.not()]), shown.choices.get(actor)!);
-            game.addImplication(game.allOf([sends, vortox]), game.not(shown.choices.get(actor)!));
-            byActor.set(actor, { target, shown });
-          }
+    {
+      for (const timing of facts.nights) {
+        const byActor = new Map<string, Signal>();
+        signals.set(timing, byActor);
+        const vortox = doc.script.includes("Vortox")
+          ? roleSoberAndHealthyAt(game, "Vortox", timing)
+          : game.constantBool(false);
+        for (const actor of facts.livingAt(timing)) {
+          const used = game.newBool();
+          game.addImplication(used, hasAbilityAt(game, actor, "Nightwatchman", timing));
+          const target = choose(
+            game,
+            { rule: "Nightwatchman:target", actor, timing, active: used, count: 1, ability: "Nightwatchman" },
+            doc.players,
+          );
+          game.addAbilityEvent({ kind: "use", player: actor, role: "Nightwatchman", timing: timing, active: used });
+          const sends = game.allOf([used, soberAndHealthy(game, actor, timing)]);
+          const shown = choose(
+            game,
+            { rule: "Nightwatchman:shown", actor, timing, active: sends, count: 1 },
+            doc.players,
+          );
+          game.addImplication(game.allOf([sends, vortox.not()]), shown.choices.get(actor)!);
+          game.addImplication(game.allOf([sends, vortox]), game.not(shown.choices.get(actor)!));
+          byActor.set(actor, { target, shown });
         }
-        game.enforceAbilityUseLimit("Nightwatchman", 1);
-      },
-    );
+      }
+      enforceAbilityUseLimit(game, "Nightwatchman", 1);
+    }
   }
 
   const falseInfo = () => game.constantBool(false);
-  const received = (recipient: string, shown: string, timing: Timing): BoolLike => {
+  const received = (recipient: string, shown: string, timing: Timing): Bool => {
     if (!doc.players.includes(recipient) || !doc.players.includes(shown))
       throw new Error("Unknown player in Nightwatchman report.");
     return game.anyOf(
@@ -69,7 +64,7 @@ export function applyNightwatchmanActions(
       ),
     );
   };
-  const honest = (player: string): BoolLike => {
+  const honest = (player: string): Bool => {
     const timing = facts.timings.at(-1) ?? "night_1";
     return game.allOf([
       game.isGoodAt(player, timing),
@@ -79,7 +74,7 @@ export function applyNightwatchmanActions(
     ]);
   };
   for (const [index, claim] of doc.claims.entries()) {
-    game.withProvenance({ kind: "assumption", id: `claims[${index}]`, source: claim.source }, () => {
+    {
       const choice = claim.type === "Nightwatchman" ? claim : undefined;
       if (choice?.chosen) {
         const timing = (choice.timing ?? claim.timing ?? "night_1") as Timing;
@@ -94,7 +89,7 @@ export function applyNightwatchmanActions(
           );
         }
         const signal = signals.get(timing)?.get(claim.name);
-        const possesses = game.hasAbilityAt(claim.name, "Nightwatchman", timing);
+        const possesses = hasAbilityAt(game, claim.name, "Nightwatchman", timing);
         game.addImplication(
           game.allOf([honest(claim.name), possesses]),
           signal?.target.choices.get(choice.chosen) ?? falseInfo(),
@@ -116,6 +111,6 @@ export function applyNightwatchmanActions(
       for (const ping of claim.nightwatchmanPings ?? []) {
         game.addImplication(honest(claim.name), received(claim.name, ping.player, ping.timing as Timing));
       }
-    });
+    }
   }
 }

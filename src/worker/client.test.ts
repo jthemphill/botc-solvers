@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { SolverClient, type SolverWorker } from "./client";
+import type { PuzzleDoc } from "../schema/puzzleDoc";
 import type { Solved, SolveRequest, SolveResponse } from "./protocol";
-const doc = { players: ["A"], script: ["Chef"], claims: [] };
+const doc: PuzzleDoc = { players: ["A"], script: ["Chef"], claims: [] };
 const result: Solved = {
   worlds: [],
   summary: {

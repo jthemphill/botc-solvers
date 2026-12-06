@@ -11,7 +11,6 @@ export interface SimplifiedProblem {
 /**
  * Remove each variable that has a fixed value or that is equal to a different literal.
  * A unit clause fixes a variable. Two binary clauses (a, -b) and (-a, b) make a equal to b.
- * Each remaining clause keeps the origin of its initial clause.
  */
 export function simplify(problem: SatProblem, projection: readonly number[]): SimplifiedProblem {
   const count = problem.variableCount;
@@ -37,7 +36,6 @@ export function simplify(problem: SatProblem, projection: readonly number[]): Si
   };
 
   let clauses = problem.clauses;
-  let origins = problem.origins;
   const binaryKey = (a: Literal, b: Literal) => (Math.min(a, b) + TRUE) * (2 * TRUE + 1) + Math.max(a, b) + TRUE;
   // A unit clause is frequently later than the clauses that it simplifies. Find the unit clauses first.
   for (const clause of clauses) if (clause.length === 1) equate(clause[0]!, TRUE);
@@ -46,7 +44,6 @@ export function simplify(problem: SatProblem, projection: readonly number[]): Si
   for (let first = true; changed && consistent; first = false) {
     changed = false;
     const kept: Clause[] = [];
-    const keptOrigins: NonNullable<typeof origins>[number][] = [];
     for (let index = 0; index < clauses.length; index += 1) {
       let clause = clauses[index]!;
       // A clause changes only if one of its variables has a replacement or occurs two times.
@@ -79,10 +76,8 @@ export function simplify(problem: SatProblem, projection: readonly number[]): Si
         binary.add(binaryKey(clause[0]!, clause[1]!));
       }
       kept.push(clause);
-      if (origins) keptOrigins.push(origins[index]!);
     }
     clauses = kept;
-    if (origins) origins = keptOrigins;
   }
   if (!consistent) return { problem: { variableCount: 0, clauses: [[]] }, projection: [], expand: () => new Set() };
 
@@ -95,7 +90,7 @@ export function simplify(problem: SatProblem, projection: readonly number[]): Si
   const projected = new Set<Literal>();
   for (const variable of projection) if (Math.abs(find(variable)) !== TRUE) projected.add(renumber(find(variable)));
   return {
-    problem: { variableCount, clauses: compact, origins },
+    problem: { variableCount, clauses: compact },
     projection: [...projected],
     expand(model) {
       const expanded = new Set<number>();

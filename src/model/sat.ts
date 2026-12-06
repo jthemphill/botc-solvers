@@ -1,18 +1,9 @@
 export type Literal = number;
 export type Clause = readonly Literal[];
 
-export interface ConstraintOrigin {
-  readonly kind: "rule" | "fact" | "assumption";
-  readonly id: string;
-  readonly expression?: string;
-  readonly span?: { readonly start: number; readonly end: number };
-  readonly source?: string;
-}
-
 export interface SatProblem {
   readonly variableCount: number;
   readonly clauses: readonly Clause[];
-  readonly origins?: readonly ConstraintOrigin[];
 }
 
 export type SatResult =
@@ -106,10 +97,6 @@ export class KissatBackend implements SatBackend {
   }
 }
 
-export function negate(lit: Literal): Literal {
-  return -lit;
-}
-
 export function combinations<T>(items: readonly T[], size: number): T[][] {
   if (size < 0) return [];
   if (size === 0) return [[]];
@@ -137,9 +124,7 @@ export function validateSatWitness(problem: SatProblem, model: ReadonlySet<numbe
     if (!Number.isInteger(variable) || variable < 1 || variable > problem.variableCount)
       throw new Error(`Backend returned an invalid variable: ${variable}.`);
   for (const [index, clause] of problem.clauses.entries()) {
-    if (!clause.some((literal) => model.has(Math.abs(literal)) === literal > 0)) {
-      const origin = problem.origins?.[index];
-      throw new Error(`Invalid SAT witness at clause ${index + 1}${origin ? ` (${origin.kind}: ${origin.id})` : ""}.`);
-    }
+    if (!clause.some((literal) => model.has(Math.abs(literal)) === literal > 0))
+      throw new Error(`Invalid SAT witness at clause ${index + 1}.`);
   }
 }

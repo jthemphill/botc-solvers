@@ -1,9 +1,9 @@
-import { type BooleanConstraints, type BoolLike, type BoolVar } from "../model/boolean";
+import type { Bool, Formula } from "../model/formula";
 import { addMapValue } from "../model/keys";
 
 export interface NightDeathSource {
   readonly id: string;
-  readonly available: BoolLike;
+  readonly available: Bool;
   readonly players?: readonly string[];
   readonly maxAssignments?: number;
   readonly targetCountWhenAvailable?: number;
@@ -17,30 +17,30 @@ export interface NightDeathSource {
   readonly requiresAliveAtResolution?: string;
   readonly bypassesProtection?: boolean;
   readonly requiresDemonKillOf?: string;
-  readonly constrainAssignment?: (player: string, assignment: BoolLike) => void;
+  readonly constrainAssignment?: (player: string, assignment: Bool) => void;
 }
 
 export interface AssignedDeath {
   readonly player: string;
   readonly source: NightDeathSource;
-  readonly value: BoolLike;
+  readonly value: Bool;
 }
 
 export class DeathAssignments {
   readonly deaths: AssignedDeath[] = [];
-  readonly bySource = new Map<NightDeathSource, BoolLike[]>();
-  readonly demonKills = new Map<string, BoolLike[]>();
-  readonly available = new Map<NightDeathSource, BoolLike>();
-  readonly nonDeathTargets = new Map<NightDeathSource, readonly BoolLike[]>();
+  readonly bySource = new Map<NightDeathSource, Bool[]>();
+  readonly demonKills = new Map<string, Bool[]>();
+  readonly available = new Map<NightDeathSource, Bool>();
+  readonly nonDeathTargets = new Map<NightDeathSource, readonly Bool[]>();
 
   constructor(
-    private readonly game: BooleanConstraints,
+    private readonly game: Formula,
     private readonly players: readonly string[],
     private readonly deadAtStart: ReadonlySet<string>,
     private readonly noKillSinking = false,
   ) {}
 
-  assign(player: string, source: NightDeathSource): BoolVar {
+  assign(player: string, source: NightDeathSource): Bool {
     const value = this.game.newBool();
     this.game.addImplication(value, source.available);
     addMapValue(this.bySource, source, value);
@@ -49,7 +49,7 @@ export class DeathAssignments {
     return value;
   }
 
-  private earlierDeath(player: string, source: NightDeathSource): BoolVar {
+  private earlierDeath(player: string, source: NightDeathSource): Bool {
     return this.game.anyOf(
       this.deaths
         .filter(
@@ -65,8 +65,8 @@ export class DeathAssignments {
     const { game } = this;
     const sourceCapacityActive = game.constantBool(true);
     for (const [source, assignments] of this.bySource) {
-      game.addEnforcedAtMostN(assignments, source.maxAssignments ?? 1, sourceCapacityActive);
-      const sourceAssigned = assignments.length === 1 ? (assignments[0] as BoolLike) : game.anyOf(assignments);
+      game.addAtMost(assignments, source.maxAssignments ?? 1, sourceCapacityActive);
+      const sourceAssigned = assignments.length === 1 ? (assignments[0] as Bool) : game.anyOf(assignments);
       let effectiveAvailability = source.available;
       if (source.requiresAliveAtResolution !== undefined) {
         const actor = source.requiresAliveAtResolution;
@@ -80,7 +80,7 @@ export class DeathAssignments {
     }
   }
 
-  constrainTargets(protectionAt: (player: string) => BoolLike): void {
+  constrainTargets(protectionAt: (player: string) => Bool): void {
     const { game } = this;
     const deadAtPhaseStart = this.deadAtStart;
     for (const [source, assignments] of this.bySource) {
@@ -103,10 +103,10 @@ export class DeathAssignments {
       });
       this.nonDeathTargets.set(source, nonDeathTargets);
       if (source.targetCountWhenAvailable !== undefined) {
-        game.addEnforcedAtLeastN(
+        game.addAtLeast(
           [...assignments, ...nonDeathTargets],
           source.targetCountWhenAvailable,
-          this.available.get(source) as BoolLike,
+          this.available.get(source) as Bool,
         );
       }
     }

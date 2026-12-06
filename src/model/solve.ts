@@ -1,10 +1,8 @@
-import { negate, validateSatWitness, type SatProblem, type SatBackend } from "./sat";
+import { validateSatWitness, type SatProblem, type SatBackend } from "./sat";
 import { simplify } from "./simplify";
-import { validateChoiceWitness } from "./actions";
-import { validateTraceWitness } from "./trace";
-import type { World } from "./world";
+import { validateChoiceWitness, validateTraceWitness, type World } from "./world";
 
-export interface SolveReport {
+export type SolveReport = {
   readonly status: "sat" | "unsat" | "unknown";
   readonly complete: boolean;
   readonly stopped: "exhausted" | "limit" | "unknown";
@@ -18,17 +16,21 @@ export interface SolveReport {
     readonly finalizeMs: number;
     readonly solveMs: number;
   };
-}
+};
+
+type Search = {
+  readonly initial: SatProblem;
+  readonly backend: SatBackend;
+  /** The solver gives one world for each assignment of these variables. */
+  readonly variables: readonly number[];
+  readonly decode: (model: ReadonlySet<number>) => World;
+  readonly finalizeMs: number;
+  readonly limit?: number;
+};
 
 /** Solve a simplified problem. Compare each expanded witness with the initial problem. */
-export async function enumerateWorlds(
-  initial: SatProblem,
-  backend: SatBackend,
-  variables: readonly number[],
-  decode: (model: ReadonlySet<number>) => World,
-  finalizeMs: number,
-  limit?: number,
-): Promise<SolveReport> {
+export async function enumerateWorlds(search: Search): Promise<SolveReport> {
+  const { initial, backend, variables, decode, finalizeMs, limit } = search;
   const started = performance.now();
   const { problem, projection, expand } = simplify(initial, variables);
   const clauses = [...problem.clauses];
@@ -53,10 +55,10 @@ export async function enumerateWorlds(
     const model = expand(witness);
     validateSatWitness(initial, model);
     const world = decode(model);
-    const errors = [...validateTraceWitness(world.trace!), ...world.actions.flatMap(validateChoiceWitness)];
+    const errors = [...validateTraceWitness(world.trace), ...world.actions.flatMap(validateChoiceWitness)];
     if (errors.length > 0) throw new Error(errors.join("\n"));
     worlds.push(world);
-    clauses.push(projection.filter((literal) => witness.has(Math.abs(literal)) === literal > 0).map(negate));
+    clauses.push(projection.filter((literal) => witness.has(Math.abs(literal)) === literal > 0).map((literal) => -literal));
   }
   return {
     status: stopped === "unknown" ? "unknown" : worlds.length > 0 ? "sat" : "unsat",
