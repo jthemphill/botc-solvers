@@ -1,6 +1,6 @@
 import type { ConstraintOrigin } from "../model/sat";
 import { BoolVar, type BoolLike, type BOTCModel } from "../model/model";
-import { Chef } from "../model/characters";
+import { Chef } from "../model/characters.old";
 import type { Span } from "./tokens";
 
 // The compiler does type checks on these operations before it makes SAT variables.

@@ -16,7 +16,7 @@ import {
   healthTimingForDayAbility,
 } from "../model/timing";
 import { choose, constrainSelection } from "../model/actions";
-import { applyClaims, type EmpathNeighborOption, type OracleDeadPlayerOption } from "../model/characters";
+import { applyClaims, type EmpathNeighborOption, type OracleDeadPlayerOption } from "../model/characters.old";
 import { Alignment, CharacterType, roleAlignment, roleCharacterType, roleName, type RoleRef } from "../model/core";
 import type { BoolLike, BOTCModel, Timing } from "../model/model";
 import type { SatBackend } from "../model/sat";

@@ -48,7 +48,7 @@ import {
   Washerwoman,
   type InfoClaimBuilder,
   type Role,
-} from "../model/characters";
+} from "../model/characters.old";
 import { Alignment } from "../model/core";
 import type { Timing } from "../model/model";
 import { compile, type CompileCtx } from "../dsl/compile";

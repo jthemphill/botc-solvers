@@ -25,7 +25,7 @@ import {
   Legion,
   Leviathan,
   VillageIdiot,
-} from "../model/characters";
+} from "../model/characters.old";
 import type { BoolLike, BOTCModel } from "../model/model";
 import { drunkBetweenTwoTownsfolk } from "../model/predicates";
 

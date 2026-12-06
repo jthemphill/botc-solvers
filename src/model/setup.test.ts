@@ -36,7 +36,7 @@ import {
   Witch,
   Xaan,
   script,
-} from "./characters";
+} from "./characters.old";
 
 describe("standard setup lowering", () => {
   let backend: SatBackend;

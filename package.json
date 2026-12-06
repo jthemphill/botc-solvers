@@ -13,6 +13,7 @@
     "test:e2e": "playwright test",
     "playwright:install": "playwright install chromium",
     "typecheck": "bunx tsc --build tsconfig.json --pretty false",
+    "lint": "oxlint --type-aware .",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview"
@@ -26,7 +27,10 @@
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.1.1",
     "idb": "^8.0.4",
+    "knip": "^6.53.0",
     "lucide-react": "^1.72.0",
+    "oxlint": "^1.96.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "prettier": "^3.9.6",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

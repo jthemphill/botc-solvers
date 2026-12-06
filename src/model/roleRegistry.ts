@@ -1,5 +1,5 @@
 import type { RoleClass } from "./core";
-import * as characters from "./characters";
+import * as characters from "./characters.old";
 
 const ROLE_CLASS_LIST: readonly RoleClass[] = [
   characters.Acrobat,

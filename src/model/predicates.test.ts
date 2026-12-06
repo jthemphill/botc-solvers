@@ -42,7 +42,7 @@ import {
   Xaan,
   applyClaims,
   script,
-} from "./characters";
+} from "./characters.old";
 import { chefCountRegistersAs, registersAsRoleAmong } from "./predicates";
 import { World, night, type Timing } from "./model";
 import { KissatBackend, type SatBackend } from "./sat";
