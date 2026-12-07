@@ -1,4 +1,5 @@
 import { hasAbilityAt } from "../model/abilities";
+import type { CharacterName } from "../model/characters";
 import {
   addLleechHostChoice,
   addLleechHostPoisoning,
@@ -13,32 +14,29 @@ import {
   poisonerTargetsAt,
   setRoleActiveAt,
 } from "../model/effects";
+import type { Bool, Game } from "../model/game";
 import { addDrunkSource, soberAndHealthy } from "../model/health";
-import { deathEventOrder } from "./timeline";
-import { type GoonRule } from "./goon";
-import { healthTimingForDayAbility, timingOrder } from "../model/timing";
-import { CHARACTERS, type CharacterName } from "../model/characters";
-import { type Bool, type Game, type Timing } from "../model/game";
-import { isTimelineDeathEvent, type PuzzleDoc } from "../schema/puzzleDoc";
+import { day, healthTimingForDayAbility, night, phaseOf, timingOrder, type Timing } from "../model/timing";
+import { isTimelineDeathEvent, type TimelineEventDoc } from "../schema/puzzleDoc";
+import { registerRoleChoices } from "./choices";
 import {
-  type BuildDoc,
-  type NightDeathTimingContext,
   characterTypeBeforeEvent,
-  isMinionBeforeEvent,
   roleAliveAt,
   roleAtBeforeEvent,
   timelineEventPlayerKey,
+  type BuildDoc,
+  type NightDeathTimingContext,
 } from "./doc";
-import { registerRoleChoices } from "./choices";
+import type { GoonRule } from "./goon";
+import { deathEventOrder } from "./timeline";
 
+/** The execution of a Minion makes each player except a healthy Minstrel drunk until dusk of the next day. */
 export function applyMinstrelSources(game: Game, doc: BuildDoc): void {
-  if (!doc.script.includes("Minstrel")) return;
+  if (!game.has("Minstrel")) return;
   for (const event of doc.timeline ?? []) {
-    if (event.type !== "execution") continue;
-    const timing = event.timing;
-    const match = /^day_(\d+)$/.exec(timing);
-    if (match === null) continue;
-    const round = Number(match[1]);
+    const { phase, round } = phaseOf(event.timing);
+    if (event.type !== "execution" || phase !== "day") continue;
+    const timings = [event.timing, night(round + 1), day(round + 1)];
     const executedMinion = game.anyOf(
       event.players.map((player) => characterTypeBeforeEvent(game, doc, player, "minion", event)),
     );
@@ -46,266 +44,168 @@ export function applyMinstrelSources(game: Game, doc: BuildDoc): void {
       const active = game.allOf([
         executedMinion,
         roleAtBeforeEvent(game, doc, minstrel, "Minstrel", event),
-        soberAndHealthy(game, minstrel, healthTimingForDayAbility(timing)),
+        soberAndHealthy(game, minstrel, healthTimingForDayAbility(event.timing)),
       ]);
-      const affectedTimings: Timing[] = [timing, `night_${round + 1}` as Timing, `day_${round + 1}` as Timing];
-      for (const player of doc.players) {
-        if (player !== minstrel) addDrunkSource(game, player, affectedTimings, active);
-      }
+      for (const player of doc.players.filter((other) => other !== minstrel))
+        addDrunkSource(game, player, timings, active);
     }
   }
 }
 
+/** A Sailor chooses at night. The Sailor and the chosen player are alive. */
 export function applySailorChoiceLegality(game: Game, doc: BuildDoc): void {
-  if (!doc.script.includes("Sailor")) return;
+  if (!game.has("Sailor")) return;
   for (const claim of doc.claims) {
     if (claim.type !== "Sailor") continue;
-    for (const choice of claim.choices ?? []) {
-      const timing = choice.timing;
-      const legal =
-        timing !== undefined &&
-        /^night_\d+$/.test(timing) &&
-        doc.facts.livingAt(timing).includes(claim.name) &&
-        doc.facts.livingAt(timing).includes(choice.player);
+    for (const { timing, player } of claim.choices ?? []) {
       if (timing === undefined) continue;
+      const living = doc.facts.livingAt(timing);
+      const legal = phaseOf(timing).phase === "night" && living.includes(claim.name) && living.includes(player);
       game.addImplication(hasAbilityAt(game, claim.name, "Sailor", timing), game.constantBool(legal));
     }
   }
 }
 
+/** The character that a healthy Philosopher chose is drunk while the Philosopher is alive. */
 export function applyPhilosopherDrunking(game: Game, doc: BuildDoc): void {
-  const philosopherClaims = doc.claims.filter(
-    (claim): claim is Extract<PuzzleDoc["claims"][number], { readonly type: "Philosopher" }> =>
-      claim.type === "Philosopher" && claim.role !== undefined && claim.timing !== undefined,
+  for (const claim of doc.claims) {
+    if (claim.type !== "Philosopher" || claim.role === undefined || claim.timing === undefined) continue;
+    const { name, role, timing: chosenAt } = claim;
+    const chose = game.allOf([game.actualIs(name, "Philosopher"), soberAndHealthy(game, name, chosenAt)]);
+    for (const timing of doc.facts.timings.filter((later) => timingOrder(later) >= timingOrder(chosenAt))) {
+      const alive = game.anyOf(doc.facts.livingAt(timing).map((player) => game.actualIs(player, "Philosopher")));
+      addRoleDrunking(game, role, [timing], { activeIf: game.allOf([chose, alive]), excludedPlayers: [name] });
+    }
+  }
+}
+
+type DemonKill = { readonly event: TimelineEventDoc; readonly player: string; readonly demonKill: Bool };
+
+/** Returns each player of a night death report with the value that is true when the Demon killed the player. */
+function demonKills(doc: BuildDoc, deaths: NightDeathTimingContext): DemonKill[] {
+  return (doc.timeline ?? []).flatMap((event, index) =>
+    event.players.flatMap((player) => {
+      const demonKill = deaths.demonKillAssignmentsByEventPlayer.get(timelineEventPlayerKey(index, player));
+      return event.type === "nightDeath" && demonKill !== undefined ? [{ event, player, demonKill }] : [];
+    }),
   );
-  const timings = doc.facts.timings;
-  for (const claim of philosopherClaims) {
-    const { role, timing: choiceTiming } = claim;
-    if (role === undefined || choiceTiming === undefined) continue;
-    const affectedTimings = timings.filter((timing) => timingOrder(timing) >= timingOrder(choiceTiming));
-    if (affectedTimings.length === 0) continue;
-    const choiceActive = game.allOf([
-      game.actualIs(claim.name, "Philosopher"),
-      soberAndHealthy(game, claim.name, choiceTiming),
-    ]);
-
-    for (const timing of affectedTimings) {
-      const philosopherAlive = game.anyOf(
-        doc.players
-          .filter((player) => !doc.facts.deadBefore(timing).has(player))
-          .map((player) => game.actualIs(player, "Philosopher")),
-      );
-      addRoleDrunking(game, role, [timing], {
-        activeIf: game.allOf([choiceActive, philosopherAlive]),
-        excludedPlayers: [claim.name],
-      });
-    }
-  }
 }
 
-export function applyPoisonerSources(
-  game: Game,
-  doc: BuildDoc,
-  nightDeathTiming: NightDeathTimingContext,
-  goon: GoonRule,
-): void {
-  if (!doc.script.includes("Poisoner")) return;
-  for (const night of doc.facts.nights)
-    registerRoleChoices(game, doc, "Poisoner", night, poisonerTargetsAt(game, night));
-  const timings = new Set([
-    ...game.healthTimings,
-    ...doc.facts.nights.flatMap((timing) => [timing, timing.replace("night_", "day_")]),
-  ]);
-  for (const timing of timings) {
-    const poisonerCanAct = roleCanUseAbilityAt(game, doc, "Poisoner", timing as Timing, nightDeathTiming);
-    const poisonerDiesBeforeInfo = roleDiesBeforeInfoAt(game, "Poisoner", timing as Timing, nightDeathTiming);
-    // A Poisoner that chooses the Goon first is drunk until dusk. A drunk Poisoner does not poison.
-    const night = timing.replace("day_", "night_") as Timing;
-    const poisonerDrunkByGoon = /^night_\d+$/.test(night)
-      ? goon.firstChoiceByRole("Poisoner", night)
-      : game.constantBool(false);
-    addPoisonerEffect(
-      game,
-      timing as Timing,
-      game.allOf([poisonerCanAct, game.not(poisonerDiesBeforeInfo), game.not(poisonerDrunkByGoon)]),
-    );
-  }
-}
-
-export function applyVigormortisPoisonSources(
-  game: Game,
-  doc: BuildDoc,
-  nightDeathTiming: NightDeathTimingContext,
-): void {
-  if (!doc.script.includes("Vigormortis")) return;
-  if (!(doc.timeline ?? []).some((event) => event.sourceActedBeforeDeath === true)) return;
-  for (const [eventIndex, event] of (doc.timeline ?? []).entries()) {
-    if (event.type !== "nightDeath") continue;
-    for (const deadPlayer of event.players) {
-      const demonKill = nightDeathTiming.demonKillAssignmentsByEventPlayer.get(
-        timelineEventPlayerKey(eventIndex, deadPlayer),
-      );
-      if (demonKill === undefined) continue;
-      const active = game.allOf([
-        demonKill,
-        isMinionBeforeEvent(game, doc, deadPlayer, event),
-        livingVigormortisPathBeforeDeathEvent(game, doc, event),
-      ]);
-      const timings = [...game.healthTimings]
-        .filter((timing): timing is Timing => /^(night|day)_\d+$/.test(timing))
-        .filter((timing) => timingOrder(timing) > timingOrder(event.timing));
-      addPersistentPoisonSource(game, timings, game.neighbors(deadPlayer), active);
-    }
-  }
-}
-
-export function roleCanUseAbilityAt(
-  game: Game,
-  doc: BuildDoc,
-  role: CharacterName,
-  timing: Timing,
-  nightDeathTiming: NightDeathTimingContext,
-): Bool {
-  const roleRef = role;
-  const activeSources = [roleAliveAt(game, doc, roleRef, timing)];
-  if (CHARACTERS[roleRef].type === "minion") {
-    activeSources.push(vigormortisKilledMinionRoleBeforeTiming(game, doc, roleRef, timing, nightDeathTiming));
-  }
-  return game.anyOf(activeSources);
-}
-
-export function vigormortisKilledMinionRoleBeforeTiming(
-  game: Game,
-  doc: BuildDoc,
-  role: CharacterName,
-  timing: Timing,
-  nightDeathTiming: NightDeathTimingContext,
-): Bool {
-  if (!doc.script.includes("Vigormortis")) {
-    return game.constantBool(false);
-  }
-  const phaseOrder = timingOrder(timing);
-  const options = (doc.timeline ?? []).flatMap((event, eventIndex): Bool[] => {
-    if (event.type !== "nightDeath" || deathEventOrder(event) >= phaseOrder) return [];
-    return event.players.flatMap((player): Bool[] => {
-      const demonKill = nightDeathTiming.demonKillAssignmentsByEventPlayer.get(
-        timelineEventPlayerKey(eventIndex, player),
-      );
-      if (demonKill === undefined) return [];
-      return [
-        game.allOf([
-          demonKill,
-          roleAtBeforeEvent(game, doc, player, role, event),
-          livingVigormortisPathBeforeDeathEvent(game, doc, event),
-        ]),
-      ];
-    });
-  });
-  return game.anyOf(options);
-}
-
-export function livingVigormortisPathBeforeDeathEvent(
-  game: Game,
-  doc: BuildDoc,
-  event: NonNullable<PuzzleDoc["timeline"]>[number],
-): Bool {
-  if (!doc.script.includes("Vigormortis")) {
-    return game.constantBool(false);
-  }
+function livingVigormortisBefore(game: Game, doc: BuildDoc, event: TimelineEventDoc): Bool {
   return game.anyOf(
     doc.facts.livingAt(event.timing).map((player) => roleAtBeforeEvent(game, doc, player, "Vigormortis", event)),
   );
 }
 
-export function roleDiesBeforeInfoAt(
+/** Is true when a Vigormortis killed a player with this Minion character before this time. The Minion keeps its ability. */
+function keptAfterVigormortisKill(
   game: Game,
+  doc: BuildDoc,
   role: CharacterName,
   timing: Timing,
-  nightDeathTiming: NightDeathTimingContext,
+  deaths: NightDeathTimingContext,
 ): Bool {
-  const beforeInfoDeaths = nightDeathTiming.beforeInfoDeathsByTiming.get(timing);
-  if (beforeInfoDeaths === undefined) return game.constantBool(false);
+  if (!game.has("Vigormortis")) return game.constantBool(false);
   return game.anyOf(
-    [...beforeInfoDeaths.entries()].map(([player, diesBeforeInfo]) =>
-      game.allOf([diesBeforeInfo, hasAbilityAt(game, player, role, timing)]),
-    ),
+    demonKills(doc, deaths)
+      .filter(({ event }) => deathEventOrder(event) < timingOrder(timing))
+      .map(({ event, player, demonKill }) =>
+        game.allOf([
+          demonKill,
+          roleAtBeforeEvent(game, doc, player, role, event),
+          livingVigormortisBefore(game, doc, event),
+        ]),
+      ),
   );
 }
 
-export function applyWidowSources(game: Game, doc: BuildDoc, goon: GoonRule): void {
-  if (!doc.script.includes("Widow")) return;
-  const timings = [...game.healthTimings];
-  // A Widow that chooses the Goon first is drunk. A drunk Widow does not poison.
-  const widowDrunkByGoon = goon.firstChoiceByRole("Widow", "night_1");
-  const targets = addWidowEffect(game, timings, roleAliveAt(game, doc, "Widow", "night_1"), game.not(widowDrunkByGoon));
-  registerRoleChoices(game, doc, "Widow", "night_1", targets);
+/** Is true when a player with the ability dies in this night before the characters get their information. */
+function roleDiesBeforeInfoAt(game: Game, role: CharacterName, timing: Timing, deaths: NightDeathTimingContext): Bool {
+  const dying = deaths.beforeInfoDeathsByTiming.get(timing) ?? new Map<string, Bool>();
+  return game.anyOf([...dying].map(([player, dies]) => game.allOf([dies, hasAbilityAt(game, player, role, timing)])));
 }
 
-export function applyXaanActivity(game: Game, doc: BuildDoc, nightDeathTiming: NightDeathTimingContext): void {
-  if (!doc.script.includes("Xaan")) return;
-  for (let count = 1; count <= doc.players.length; count += 1) {
-    const timing = `night_${count}` as Timing;
-    // The Xaan poison stops when the Xaan dies. A Demon kill occurs before later information that night.
-    const xaanDiesBeforeInfo = roleDiesBeforeInfoAt(game, "Xaan", timing, nightDeathTiming);
-    setRoleActiveAt(
-      game,
-      "Xaan",
-      timing,
-      game.allOf([roleAliveAt(game, doc, "Xaan", timing), game.not(xaanDiesBeforeInfo)]),
-    );
+export function applyPoisonerSources(game: Game, doc: BuildDoc, deaths: NightDeathTimingContext, goon: GoonRule): void {
+  if (!game.has("Poisoner")) return;
+  const { nights } = doc.facts;
+  for (const timing of nights) registerRoleChoices(game, doc, "Poisoner", timing, poisonerTargetsAt(game, timing));
+  const rounds = nights.flatMap((timing) => [timing, day(phaseOf(timing).round)]);
+  for (const timing of new Set([...game.healthTimings, ...rounds])) {
+    const canAct = game.anyOf([
+      roleAliveAt(game, doc, "Poisoner", timing),
+      keptAfterVigormortisKill(game, doc, "Poisoner", timing, deaths),
+    ]);
+    // A Poisoner that chooses the Goon first is drunk until dusk. A drunk Poisoner does not poison.
+    const drunkByGoon = goon.firstChoiceByRole("Poisoner", night(phaseOf(timing).round));
+    const diesFirst = roleDiesBeforeInfoAt(game, "Poisoner", timing, deaths);
+    addPoisonerEffect(game, timing, game.allOf([canAct, diesFirst.not(), drunkByGoon.not()]));
+  }
+}
+
+/** A Minion that a Vigormortis kills poisons one Townsfolk neighbor. The puzzle gives the order of the actions. */
+export function applyVigormortisPoisonSources(game: Game, doc: BuildDoc, deaths: NightDeathTimingContext): void {
+  if (!game.has("Vigormortis")) return;
+  if (!(doc.timeline ?? []).some((event) => event.sourceActedBeforeDeath === true)) return;
+  for (const { event, player, demonKill } of demonKills(doc, deaths)) {
+    const active = game.allOf([
+      demonKill,
+      characterTypeBeforeEvent(game, doc, player, "minion", event),
+      livingVigormortisBefore(game, doc, event),
+    ]);
+    const later = [...game.healthTimings].filter((timing) => timingOrder(timing) > timingOrder(event.timing));
+    addPersistentPoisonSource(game, later, game.neighbors(player), active);
+  }
+}
+
+export function applyWidowSources(game: Game, doc: BuildDoc, goon: GoonRule): void {
+  if (!game.has("Widow")) return;
+  // A Widow that chooses the Goon first is drunk. A drunk Widow does not poison.
+  const sober = goon.firstChoiceByRole("Widow", night(1)).not();
+  const targets = addWidowEffect(game, [...game.healthTimings], roleAliveAt(game, doc, "Widow", night(1)), sober);
+  registerRoleChoices(game, doc, "Widow", night(1), targets);
+}
+
+/** The Xaan poison stops when the Xaan dies. A Demon kill occurs before later information in the same night. */
+export function applyXaanActivity(game: Game, doc: BuildDoc, deaths: NightDeathTimingContext): void {
+  if (!game.has("Xaan")) return;
+  for (const timing of doc.players.map((_, index) => night(index + 1))) {
+    const diesFirst = roleDiesBeforeInfoAt(game, "Xaan", timing, deaths);
+    setRoleActiveAt(game, "Xaan", timing, game.allOf([roleAliveAt(game, doc, "Xaan", timing), diesFirst.not()]));
   }
 }
 
 export function applyPuzzlemasterSources(game: Game, doc: BuildDoc): void {
-  if (!doc.script.includes("Puzzlemaster")) return;
-  for (const claim of doc.claims) {
-    if (claim.type !== "Puzzlemaster") continue;
-    addPuzzlemasterDrunking(game, [claim.name], game.actualIs(claim.name, "Puzzlemaster"));
-  }
+  if (!game.has("Puzzlemaster")) return;
+  for (const { type, name } of doc.claims)
+    if (type === "Puzzlemaster") addPuzzlemasterDrunking(game, [name], game.actualIs(name, "Puzzlemaster"));
 }
 
+/** The Lleech host is alive at the last phase, because the game continues. */
 export function applyLleechHostChoice(game: Game, doc: BuildDoc): void {
-  if (!doc.script.includes("Lleech")) return;
+  if (!game.has("Lleech")) return;
   addLleechHostChoice(game);
-  const finalLivingPlayers = new Set(doc.facts.finalLiving);
-  for (const player of doc.players) {
-    if (!finalLivingPlayers.has(player)) {
-      game.addFalse(lleechHost(game, player));
-    }
-  }
+  for (const player of doc.players)
+    if (!doc.facts.finalLiving.includes(player)) game.addFalse(lleechHost(game, player));
 }
 
-export function applyLleechHostPoisoning(game: Game, doc: BuildDoc): void {
-  if (!doc.script.includes("Lleech")) return;
-  const timings = [...game.healthTimings];
-  addLleechHostPoisoning(game, timings);
+export function applyLleechHostPoisoning(game: Game): void {
+  if (game.has("Lleech")) addLleechHostPoisoning(game, [...game.healthTimings]);
 }
 
+/** The death of a Sweetheart makes one player drunk from that time. */
 export function applySweetheartSources(game: Game, doc: BuildDoc): void {
-  if (!doc.script.includes("Sweetheart")) return;
-
-  const activeByTiming = doc.facts.timings.flatMap((timing) => {
-    const possiblePriorSweetheartDeaths = (doc.timeline ?? [])
-      .filter((event) => isTimelineDeathEvent(event) && deathEventOrder(event) < timingOrder(timing))
+  if (!game.has("Sweetheart")) return;
+  const deaths = (doc.timeline ?? []).filter(isTimelineDeathEvent);
+  const active = new Map<Timing, Bool>();
+  for (const timing of doc.facts.timings) {
+    const died = deaths
+      .filter((event) => deathEventOrder(event) < timingOrder(timing))
       .flatMap((event) => event.players.map((player) => roleAtBeforeEvent(game, doc, player, "Sweetheart", event)));
-    if (possiblePriorSweetheartDeaths.length === 0) return [];
-    return [
-      {
-        timing,
-        activeIf: game.anyOf(possiblePriorSweetheartDeaths),
-      },
-    ];
-  });
-  if (activeByTiming.length === 0) return;
-
-  addPersistentDrunking(
-    game,
-    activeByTiming.map((entry) => entry.timing),
-    { activeByTiming: new Map(activeByTiming.map(({ timing, activeIf }) => [timing, activeIf])) },
-  );
+    if (died.length > 0) active.set(timing, game.anyOf(died));
+  }
+  if (active.size > 0) addPersistentDrunking(game, [...active.keys()], { activeByTiming: active });
 }
 
-export function applyVillageIdiotSources(game: Game, doc: BuildDoc): void {
-  if (!doc.script.includes("Village Idiot")) return;
-  addVillageIdiotDrunking(game);
+export function applyVillageIdiotSources(game: Game): void {
+  if (game.has("Village Idiot")) addVillageIdiotDrunking(game);
 }

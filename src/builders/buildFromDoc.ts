@@ -111,7 +111,7 @@ export function buildFromDoc(input: PuzzleDoc, backend: SatBackend): Game {
       mutantBluff: doc.facts.finalLiving.includes(claim.name),
       infoOnly: claim.gainedByPhilosopher !== undefined,
     });
-  applyLleechHostPoisoning(game, doc);
+  applyLleechHostPoisoning(game);
   if (doc.script.includes("Assassin")) enforceAbilityUseLimit(game, "Assassin", 1);
   if (doc.setup !== "atheist") {
     applyPhilosopherDrunking(game, doc);
@@ -124,7 +124,7 @@ export function buildFromDoc(input: PuzzleDoc, backend: SatBackend): Game {
     applyWidowSources(game, doc, goon);
     applyWidowCallClaims(game, doc);
     applyEvilTwinKnowledgeClaims(game, doc);
-    applyVillageIdiotSources(game, doc);
+    applyVillageIdiotSources(game);
   }
   if (doc.script.includes("Lleech")) {
     const hosts = new Map(doc.players.map((player) => [player, lleechHost(game, player)]));

@@ -5,7 +5,7 @@ import { healthTimingForDayAbility, timingOrder } from "../model/timing";
 import { CHARACTERS, type CharacterName } from "../model/characters";
 import { type Bool, type Game, type Timing } from "../model/game";
 import { isTimelineDeathEvent, type PuzzleDoc } from "../schema/puzzleDoc";
-import { type BuildDoc, characterTypeBeforeEvent, isMinionBeforeEvent, roleAtBeforeEvent } from "./doc";
+import { type BuildDoc, characterTypeBeforeEvent, roleAtBeforeEvent } from "./doc";
 
 export function livingScarletWomanCanCatchDemonDeath(
   game: Game,
@@ -159,7 +159,7 @@ export function applyImpStarpass(
   const successors = candidates.map((candidate) => {
     const successor = game.newBool();
     game.addImplication(successor, starpass);
-    game.addImplication(successor, isMinionBeforeEvent(game, doc, candidate, event));
+    game.addImplication(successor, characterTypeBeforeEvent(game, doc, candidate, "minion", event));
     return { player: candidate, value: successor };
   });
 
@@ -303,7 +303,9 @@ export function livingDemonPathBeforeDeathEvent(
       game.allOf([
         game.anyOf(deadPlayers.map((player) => game.actualIs(player, "Imp"))),
         game.anyOf(
-          livingPlayers.map((player) => game.allOf([isMinionBeforeEvent(game, doc, player, event), eligible(player)])),
+          livingPlayers.map((player) =>
+            game.allOf([characterTypeBeforeEvent(game, doc, player, "minion", event), eligible(player)]),
+          ),
         ),
       ]),
     );

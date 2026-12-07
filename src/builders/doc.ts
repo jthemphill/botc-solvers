@@ -2,9 +2,9 @@ import { hasAbilityAt } from "../model/abilities";
 import { soberAndHealthy } from "../model/health";
 import { type TimelineFacts } from "./timeline";
 import { type BuildClaim } from "./philosopher";
-import { CHARACTERS, type CharacterName, type CharacterType } from "../model/characters";
+import type { CharacterName, CharacterType } from "../model/characters";
 import { type Bool, type Game, type Timing } from "../model/game";
-import { type PuzzleDoc } from "../schema/puzzleDoc";
+import type { PuzzleDoc, TimelineEventDoc } from "../schema/puzzleDoc";
 
 export type BuildDoc = {
   readonly claims: readonly BuildClaim[];
@@ -63,55 +63,39 @@ export function timelineEventPlayerKey(eventIndex: number, player: string): stri
   return `${eventIndex}\u0000${player}`;
 }
 
+/** Is true when a living player has the ability at this time. */
 export function roleAliveAt(game: Game, doc: BuildDoc, role: CharacterName, timing: Timing): Bool {
-  const roleRef = role;
-  const deadPlayers = doc.facts.deadBefore(timing);
-  const candidates = doc.players.filter((player) => !deadPlayers.has(player));
-  return game.anyOf(candidates.map((player) => hasAbilityAt(game, player, roleRef, timing)));
+  return game.anyOf(doc.facts.livingAt(timing).map((player) => hasAbilityAt(game, player, role, timing)));
 }
 
+/** Is true when a living player has the ability at this time and is sober and healthy. */
 export function healthyRoleAliveAt(game: Game, doc: BuildDoc, role: CharacterName, timing: Timing): Bool {
-  const roleRef = role;
-  const deadPlayers = doc.facts.deadBefore(timing);
-  const candidates = doc.players.filter((player) => !deadPlayers.has(player));
   return game.anyOf(
-    candidates.map((player) =>
-      game.allOf([hasAbilityAt(game, player, roleRef, timing), soberAndHealthy(game, player, timing)]),
-    ),
+    doc.facts
+      .livingAt(timing)
+      .map((player) => game.allOf([hasAbilityAt(game, player, role, timing), soberAndHealthy(game, player, timing)])),
   );
 }
 
-export function isMinionBeforeEvent(
-  game: Game,
-  doc: BuildDoc,
-  player: string,
-  event: NonNullable<PuzzleDoc["timeline"]>[number],
-): Bool {
-  return characterTypeBeforeEvent(game, doc, player, "minion", event);
-}
-
+/** Is true when the player has a character of this type before the event. */
 export function characterTypeBeforeEvent(
   game: Game,
   doc: BuildDoc,
   player: string,
   characterType: CharacterType,
-  event: NonNullable<PuzzleDoc["timeline"]>[number],
+  event: TimelineEventDoc,
 ): Bool {
-  const roles = doc.script.filter((role) => CHARACTERS[role].type === characterType);
-  return game.anyOf(roles.map((role) => roleAtBeforeEvent(game, doc, player, role, event)));
+  return game.anyOf(game.rolesOfType(characterType).map((role) => roleAtBeforeEvent(game, doc, player, role, event)));
 }
 
+/** Is true when the player has the ability in the phase before the event. The first phase uses the initial character. */
 export function roleAtBeforeEvent(
   game: Game,
   doc: BuildDoc,
   player: string,
   role: CharacterName,
-  event: NonNullable<PuzzleDoc["timeline"]>[number],
+  event: TimelineEventDoc,
 ): Bool {
   const previousTiming = doc.facts.previousTiming(event.timing);
   return previousTiming === undefined ? game.actualIs(player, role) : hasAbilityAt(game, player, role, previousTiming);
-}
-
-export function playersInDocOrder(doc: BuildDoc, players: ReadonlySet<string>): readonly string[] {
-  return doc.players.filter((player) => players.has(player));
 }
