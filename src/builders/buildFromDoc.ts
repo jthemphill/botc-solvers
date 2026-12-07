@@ -128,7 +128,7 @@ export function buildFromDoc(input: PuzzleDoc, backend: SatBackend): Game {
   }
   if (doc.script.includes("Lleech")) {
     const hosts = new Map(doc.players.map((player) => [player, lleechHost(game, player)]));
-    registerRoleChoices(game, doc, "Lleech", "night_1", hosts);
+    registerRoleChoices(game, doc, { role: "Lleech", timing: "night_1", targets: hosts });
   }
   // The Goon is the only rule that reads unknown choices. Without a Goon, the builder does not make them.
   if (doc.setup !== "atheist") registerDemonChoices(game, doc, nightDeathTiming, goon.inPlay);

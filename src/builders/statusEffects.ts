@@ -128,7 +128,8 @@ function roleDiesBeforeInfoAt(game: Game, role: CharacterName, timing: Timing, d
 export function applyPoisonerSources(game: Game, doc: BuildDoc, deaths: NightDeathTimingContext, goon: GoonRule): void {
   if (!game.has("Poisoner")) return;
   const { nights } = doc.facts;
-  for (const timing of nights) registerRoleChoices(game, doc, "Poisoner", timing, poisonerTargetsAt(game, timing));
+  for (const timing of nights)
+    registerRoleChoices(game, doc, { role: "Poisoner", timing, targets: poisonerTargetsAt(game, timing) });
   const rounds = nights.flatMap((timing) => [timing, day(phaseOf(timing).round)]);
   for (const timing of new Set([...game.healthTimings, ...rounds])) {
     const canAct = game.anyOf([
@@ -162,7 +163,7 @@ export function applyWidowSources(game: Game, doc: BuildDoc, goon: GoonRule): vo
   // A Widow that chooses the Goon first is drunk. A drunk Widow does not poison.
   const sober = goon.firstChoiceByRole("Widow", night(1)).not();
   const targets = addWidowEffect(game, [...game.healthTimings], roleAliveAt(game, doc, "Widow", night(1)), sober);
-  registerRoleChoices(game, doc, "Widow", night(1), targets);
+  registerRoleChoices(game, doc, { role: "Widow", timing: night(1), targets });
 }
 
 /** The Xaan poison stops when the Xaan dies. A Demon kill occurs before later information in the same night. */

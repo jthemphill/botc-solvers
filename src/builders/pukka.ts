@@ -38,7 +38,7 @@ export function applyPukkaPoisonChoices(game: Game, doc: BuildDoc): PukkaContext
     });
     const notBlocked = game.not(blocked);
     game.equate(unblocked, notBlocked);
-    registerRoleChoices(game, doc, "Pukka", timing, choice.targets, choice.choiceActive);
+    registerRoleChoices(game, doc, { role: "Pukka", timing, targets: choice.targets, chooses: choice.choiceActive });
     choicesByTiming.set(timing, choice);
     resolvesByTiming.set(timing, game.allOf([livingPukka, choice.healthyRoleInPlay]));
   }

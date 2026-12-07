@@ -1,467 +1,118 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { CharacterType, type RoleRef, roleCharacterType, roleName } from "./core";
-import type { World } from "./model";
-import { KissatBackend, type SatBackend } from "./sat";
-import { buildPuzzleModel, standardSetupCounts } from "./setup";
-import {
-  Balloonist,
-  Baron,
-  Butler,
-  Chef,
-  Drunk,
-  Empath,
-  FangGu,
-  Fool,
-  Godfather,
-  Goon,
-  Imp,
-  Investigator,
-  Kazali,
-  Klutz,
-  Librarian,
-  Leviathan,
-  LordOfTyphon,
-  Mutant,
-  Marionette,
-  Poisoner,
-  Professor,
-  Recluse,
-  Saint,
-  ScarletWoman,
-  Slayer,
-  Spy,
-  Washerwoman,
-  Vortox,
-  Vigormortis,
-  Witch,
-  Xaan,
-  script,
-} from "./characters.old";
+import { CHARACTERS, type CharacterName } from "./characters";
+import type { Game, World } from "./game";
+import { loadKissat, type SatBackend } from "./sat";
+import { buildPuzzleModel, standardSetupCounts, type StandardSetupCounts } from "./setup";
+
+type Table = { readonly players: number; readonly script: readonly CharacterName[] };
+/** The facts of one puzzle: the characters of players, a character out of play, and the Outsider count. */
+type Given = {
+  readonly fixed?: Readonly<Record<string, CharacterName>>;
+  readonly absent?: CharacterName;
+  readonly outsiders?: number;
+};
+
+const table = (players: number, ...script: CharacterName[]): Table => ({ players, script });
+const T4 = ["Chef", "Empath", "Investigator", "Librarian"] as const;
+const T5 = [...T4, "Slayer"] as const;
+const T6 = [...T5, "Washerwoman"] as const;
+const OUTSIDERS = ["Drunk", "Recluse", "Saint"] as const;
+const PLAIN = table(7, "Imp", "Scarlet Woman", "Drunk", "Recluse", ...T5);
+const BARON = table(7, "Imp", "Baron", "Scarlet Woman", ...OUTSIDERS, ...T6);
+const FANG_GU = table(8, "Fang Gu", "Vortox", "Witch", "Mutant", "Klutz", ...T6);
+const VIGORMORTIS = table(8, "Vigormortis", "Vortox", "Witch", "Mutant", "Klutz", ...T6);
+const GODFATHER = table(8, "Imp", "Godfather", "Poisoner", "Goon", "Drunk", "Professor", "Fool", ...T6);
+const KAZALI = table(8, "Kazali", "Poisoner", ...OUTSIDERS, "Goon", ...T6);
+const BALLOONIST = table(8, "Imp", "Scarlet Woman", ...OUTSIDERS, "Balloonist", ...T5);
+const BARON_BALLOONIST = table(8, "Imp", "Baron", "Scarlet Woman", ...OUTSIDERS, "Butler", "Balloonist", ...T4);
+const TYPHON = table(8, "Imp", "Lord of Typhon", "Poisoner", "Spy", ...OUTSIDERS, "Butler", ...T5);
+const TYPHON_10 = table(10, "Lord of Typhon", "Poisoner", "Spy", "Baron", ...OUTSIDERS, ...T4);
+const XAAN = table(8, "Leviathan", "Xaan", ...OUTSIDERS, ...T4);
+const MARIONETTE = table(7, "Imp", "Marionette", ...OUTSIDERS, ...T5);
+
+function counts(townsfolk: number, outsider: number, minion = 1, demon = 1): StandardSetupCounts {
+  return { townsfolk, outsider, minion, demon };
+}
+
+function typeCounts(world: World | undefined): StandardSetupCounts {
+  const roles = [...(world?.actual.values() ?? [])];
+  const count = (type: keyof StandardSetupCounts): number =>
+    roles.filter((role) => CHARACTERS[role].type === type).length;
+  return counts(count("townsfolk"), count("outsider"), count("minion"), count("demon"));
+}
 
 describe("standard setup lowering", () => {
   let backend: SatBackend;
 
   beforeAll(async () => {
-    backend = await KissatBackend.create();
+    backend = await loadKissat();
   });
 
+  /** Makes a game with the standard setup. The players have the names A, B, C, and so on. */
+  function build({ players, script }: Table, given: Given = {}): Game {
+    const names = Array.from({ length: players }, (_, index) => String.fromCodePoint(65 + index));
+    const game = buildPuzzleModel({ players: names, script }, backend);
+    for (const [player, role] of Object.entries(given.fixed ?? {})) game.fixActual(player, role);
+    if (given.absent !== undefined) game.addFalse(game.roleInPlay(given.absent));
+    const outsiders = game.players.map((player) => game.hasCharacterType(player, "outsider"));
+    if (given.outsiders !== undefined) game.addTruth(game.boolSumEquals(outsiders, given.outsiders));
+    return game;
+  }
+
   test("exposes the standard player count table", () => {
-    expect(standardSetupCounts(5)).toEqual({
-      [CharacterType.Townsfolk]: 3,
-      [CharacterType.Outsider]: 0,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    });
-    expect(standardSetupCounts(15)).toEqual({
-      [CharacterType.Townsfolk]: 9,
-      [CharacterType.Outsider]: 2,
-      [CharacterType.Minion]: 3,
-      [CharacterType.Demon]: 1,
-    });
+    expect(standardSetupCounts(5)).toEqual(counts(3, 0));
+    expect(standardSetupCounts(15)).toEqual(counts(9, 2, 3));
   });
 
   test("rejects unsupported standard setup player counts", () => {
-    expect(() =>
-      buildPuzzleModel({ players: players(4), characters: script(Imp, ScarletWoman, Chef, Empath) }, backend),
-    ).toThrow("Standard setup is only defined for 5-15 players");
-  });
-
-  test("applies standard type counts without setup modifiers", async () => {
-    const characters = script(Imp, ScarletWoman, Drunk, Recluse, Chef, Empath, Investigator, Librarian, Slayer);
-    const game = buildPuzzleModel({ players: players(7), characters }, backend);
-    const [world] = await game.solveAll({ limit: 1 });
-    expect(world).toBeDefined();
-    expect(characterTypeCounts(world as World, characters)).toEqual({
-      [CharacterType.Townsfolk]: 5,
-      [CharacterType.Outsider]: 0,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    });
-  });
-
-  test("conditions Baron outsider modification on Baron being in play", async () => {
-    const characters = script(
-      Imp,
-      Baron,
-      ScarletWoman,
-      Drunk,
-      Recluse,
-      Saint,
-      Chef,
-      Empath,
-      Investigator,
-      Librarian,
-      Slayer,
-      Washerwoman,
+    expect(() => build(table(4, "Imp", "Scarlet Woman", "Chef", "Empath"))).toThrow(
+      "Standard setup is only defined for 5-15 players",
     );
-
-    const withBaron = buildPuzzleModel({ players: players(7), characters }, backend);
-    withBaron.fixActual("A", Baron);
-    expect(characterTypeCounts((await withBaron.solveAll({ limit: 1 }))[0] as World, characters)).toEqual({
-      [CharacterType.Townsfolk]: 3,
-      [CharacterType.Outsider]: 2,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    });
-
-    const withoutBaron = buildPuzzleModel({ players: players(7), characters }, backend);
-    withoutBaron.addFalse(withoutBaron.roleInPlay(Baron));
-    expect(characterTypeCounts((await withoutBaron.solveAll({ limit: 1 }))[0] as World, characters)).toEqual({
-      [CharacterType.Townsfolk]: 5,
-      [CharacterType.Outsider]: 0,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    });
   });
 
-  test("conditions Fang Gu outsider modification on Fang Gu being in play", async () => {
-    const characters = script(
-      FangGu,
-      Vortox,
-      Witch,
-      Mutant,
-      Klutz,
-      Chef,
-      Empath,
-      Investigator,
-      Librarian,
-      Slayer,
-      Washerwoman,
-    );
-
-    const withFangGu = buildPuzzleModel({ players: players(8), characters }, backend);
-    withFangGu.fixActual("A", FangGu);
-    expect(characterTypeCounts((await withFangGu.solveAll({ limit: 1 }))[0] as World, characters)).toEqual({
-      [CharacterType.Townsfolk]: 4,
-      [CharacterType.Outsider]: 2,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    });
-
-    const withoutFangGu = buildPuzzleModel({ players: players(8), characters }, backend);
-    withoutFangGu.addFalse(withoutFangGu.roleInPlay(FangGu));
-    expect(characterTypeCounts((await withoutFangGu.solveAll({ limit: 1 }))[0] as World, characters)).toEqual({
-      [CharacterType.Townsfolk]: 5,
-      [CharacterType.Outsider]: 1,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    });
+  test.each<[string, Table, Given, StandardSetupCounts]>([
+    ["no setup modifier", PLAIN, {}, counts(5, 0)],
+    ["a Baron in play", BARON, { fixed: { A: "Baron" } }, counts(3, 2)],
+    ["a Baron out of play", BARON, { absent: "Baron" }, counts(5, 0)],
+    ["a Fang Gu in play", FANG_GU, { fixed: { A: "Fang Gu" } }, counts(4, 2)],
+    ["a Fang Gu out of play", FANG_GU, { absent: "Fang Gu" }, counts(5, 1)],
+    ["a Vigormortis in play", VIGORMORTIS, { fixed: { A: "Vigormortis" } }, counts(6, 0)],
+    ["a Vigormortis out of play", VIGORMORTIS, { absent: "Vigormortis" }, counts(5, 1)],
+    ["a Godfather that removes an Outsider", GODFATHER, { fixed: { A: "Godfather" }, outsiders: 0 }, counts(6, 0)],
+    ["a Godfather that adds an Outsider", GODFATHER, { fixed: { A: "Godfather" }, outsiders: 2 }, counts(4, 2)],
+    ["a Godfather out of play", GODFATHER, { absent: "Godfather" }, counts(5, 1)],
+    ["a Kazali with 0 Outsiders", KAZALI, { fixed: { A: "Kazali" }, outsiders: 0 }, counts(6, 0)],
+    ["a Kazali with 1 Outsider", KAZALI, { fixed: { A: "Kazali" }, outsiders: 1 }, counts(5, 1)],
+    ["a Kazali with 2 Outsiders", KAZALI, { fixed: { A: "Kazali" }, outsiders: 2 }, counts(4, 2)],
+    ["a Kazali with 3 Outsiders", KAZALI, { fixed: { A: "Kazali" }, outsiders: 3 }, counts(3, 3)],
+    ["a Kazali with 4 Outsiders", KAZALI, { fixed: { A: "Kazali" }, outsiders: 4 }, counts(2, 4)],
+    ["a Balloonist that adds an Outsider", BALLOONIST, { fixed: { A: "Balloonist" }, outsiders: 2 }, counts(4, 2)],
+    ["a Balloonist that adds no Outsider", BALLOONIST, { fixed: { A: "Balloonist" }, outsiders: 1 }, counts(5, 1)],
+    ["a Balloonist out of play", BALLOONIST, { absent: "Balloonist" }, counts(5, 1)],
+    [
+      "a Baron and a Balloonist",
+      BARON_BALLOONIST,
+      { fixed: { A: "Baron", B: "Balloonist" }, outsiders: 4 },
+      counts(2, 4),
+    ],
+    ["a Lord of Typhon with 2 Outsiders", TYPHON, { fixed: { A: "Lord of Typhon" }, outsiders: 2 }, counts(3, 2, 2)],
+    ["a Xaan with X = 3", XAAN, { fixed: { A: "Xaan" }, outsiders: 3 }, counts(3, 3)],
+  ])("%s gives the character type counts of its setup", async (_name, script, given, expected) => {
+    expect(typeCounts((await build(script, given).solveAll({ limit: 1 }))[0])).toEqual(expected);
   });
 
-  test("conditions Vigormortis outsider modification on Vigormortis being in play", async () => {
-    const characters = script(
-      Vigormortis,
-      Vortox,
-      Witch,
-      Mutant,
-      Klutz,
-      Chef,
-      Empath,
-      Investigator,
-      Librarian,
-      Slayer,
-      Washerwoman,
-    );
-
-    const withVigormortis = buildPuzzleModel({ players: players(8), characters }, backend);
-    withVigormortis.fixActual("A", Vigormortis);
-    expect(characterTypeCounts((await withVigormortis.solveAll({ limit: 1 }))[0] as World, characters)).toEqual({
-      [CharacterType.Townsfolk]: 6,
-      [CharacterType.Outsider]: 0,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    });
-
-    const withoutVigormortis = buildPuzzleModel({ players: players(8), characters }, backend);
-    withoutVigormortis.addFalse(withoutVigormortis.roleInPlay(Vigormortis));
-    expect(characterTypeCounts((await withoutVigormortis.solveAll({ limit: 1 }))[0] as World, characters)).toEqual({
-      [CharacterType.Townsfolk]: 5,
-      [CharacterType.Outsider]: 1,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    });
-  });
-
-  test("allows the Godfather to add or remove an Outsider", async () => {
-    const characters = script(
-      Imp,
-      Godfather,
-      Poisoner,
-      Goon,
-      Drunk,
-      Professor,
-      Fool,
-      Chef,
-      Empath,
-      Investigator,
-      Librarian,
-      Slayer,
-      Washerwoman,
-    );
-
-    const removesOutsider = buildPuzzleModel({ players: players(8), characters }, backend);
-    removesOutsider.fixActual("A", Godfather);
-    removesOutsider.addTruth(removesOutsider.outsiderCountIs(0));
-    expect(characterTypeCounts((await removesOutsider.solveAll({ limit: 1 }))[0] as World, characters)).toEqual({
-      [CharacterType.Townsfolk]: 6,
-      [CharacterType.Outsider]: 0,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    });
-
-    const addsOutsider = buildPuzzleModel({ players: players(8), characters }, backend);
-    addsOutsider.fixActual("A", Godfather);
-    addsOutsider.addTruth(addsOutsider.outsiderCountIs(2));
-    expect(characterTypeCounts((await addsOutsider.solveAll({ limit: 1 }))[0] as World, characters)).toEqual({
-      [CharacterType.Townsfolk]: 4,
-      [CharacterType.Outsider]: 2,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    });
-
-    const withoutGodfather = buildPuzzleModel({ players: players(8), characters }, backend);
-    withoutGodfather.addFalse(withoutGodfather.roleInPlay(Godfather));
-    expect(characterTypeCounts((await withoutGodfather.solveAll({ limit: 1 }))[0] as World, characters)).toEqual({
-      [CharacterType.Townsfolk]: 5,
-      [CharacterType.Outsider]: 1,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    });
-  });
-
-  test("Kazali setup allows any Outsider count", async () => {
-    const characters = script(
-      Kazali,
-      Poisoner,
-      Drunk,
-      Recluse,
-      Saint,
-      Goon,
-      Chef,
-      Empath,
-      Investigator,
-      Librarian,
-      Slayer,
-      Washerwoman,
-    );
-
-    for (const outsiderCount of [0, 1, 2, 3, 4]) {
-      const game = buildPuzzleModel({ players: players(8), characters }, backend);
-      game.fixActual("A", Kazali);
-      game.addTruth(game.outsiderCountIs(outsiderCount));
-
-      expect(characterTypeCounts((await game.solveAll({ limit: 1 }))[0] as World, characters)).toEqual({
-        [CharacterType.Townsfolk]: 6 - outsiderCount,
-        [CharacterType.Outsider]: outsiderCount,
-        [CharacterType.Minion]: 1,
-        [CharacterType.Demon]: 1,
-      });
-    }
-  });
-
-  test("allows Balloonist in play with or without the outsider modification", async () => {
-    const characters = script(
-      Imp,
-      ScarletWoman,
-      Drunk,
-      Recluse,
-      Saint,
-      Balloonist,
-      Chef,
-      Empath,
-      Investigator,
-      Librarian,
-      Slayer,
-    );
-
-    const modified = buildPuzzleModel({ players: players(8), characters }, backend);
-    modified.fixActual("A", Balloonist);
-    modified.addTruth(modified.outsiderCountIs(2));
-    expect(characterTypeCounts((await modified.solveAll({ limit: 1 }))[0] as World, characters)).toEqual({
-      [CharacterType.Townsfolk]: 4,
-      [CharacterType.Outsider]: 2,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    });
-
-    const unmodified = buildPuzzleModel({ players: players(8), characters }, backend);
-    unmodified.fixActual("A", Balloonist);
-    unmodified.addTruth(unmodified.outsiderCountIs(1));
-    expect(characterTypeCounts((await unmodified.solveAll({ limit: 1 }))[0] as World, characters)).toEqual({
-      [CharacterType.Townsfolk]: 5,
-      [CharacterType.Outsider]: 1,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    });
-
-    const absent = buildPuzzleModel({ players: players(8), characters }, backend);
-    absent.addFalse(absent.roleInPlay(Balloonist));
-    expect(characterTypeCounts((await absent.solveAll({ limit: 1 }))[0] as World, characters)).toEqual({
-      [CharacterType.Townsfolk]: 5,
-      [CharacterType.Outsider]: 1,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    });
-  });
-
-  test("combines Baron and Balloonist outsider modifications", async () => {
-    const characters = script(
-      Imp,
-      Baron,
-      ScarletWoman,
-      Drunk,
-      Recluse,
-      Saint,
-      Butler,
-      Balloonist,
-      Chef,
-      Empath,
-      Investigator,
-      Librarian,
-    );
-    const game = buildPuzzleModel({ players: players(8), characters }, backend);
-    game.fixActual("A", Baron);
-    game.fixActual("B", Balloonist);
-    game.addTruth(game.outsiderCountIs(4));
-    expect(characterTypeCounts((await game.solveAll({ limit: 1 }))[0] as World, characters)).toEqual({
-      [CharacterType.Townsfolk]: 2,
-      [CharacterType.Outsider]: 4,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    });
-  });
-
-  test("Lord of Typhon setup allows extra outsiders and adds a minion", async () => {
-    const characters = script(
-      Imp,
-      LordOfTyphon,
-      Poisoner,
-      Spy,
-      Drunk,
-      Recluse,
-      Saint,
-      Butler,
-      Chef,
-      Empath,
-      Investigator,
-      Librarian,
-      Slayer,
-    );
-    const game = buildPuzzleModel({ players: players(8), characters }, backend);
-    game.fixActual("A", LordOfTyphon);
-    game.addTruth(game.outsiderCountIs(2));
-
-    const world = (await game.solveAll({ limit: 1 }))[0] as World;
-
-    expect(world).toBeDefined();
-    expect(characterTypeCounts(world, characters)).toEqual({
-      [CharacterType.Townsfolk]: 3,
-      [CharacterType.Outsider]: 2,
-      [CharacterType.Minion]: 2,
-      [CharacterType.Demon]: 1,
-    });
-  });
-
-  test("Lord of Typhon with two minions sits between them", async () => {
-    const characters = script(
-      Imp,
-      LordOfTyphon,
-      Poisoner,
-      Spy,
-      Drunk,
-      Recluse,
-      Saint,
-      Butler,
-      Chef,
-      Empath,
-      Investigator,
-      Librarian,
-      Slayer,
-    );
-    const valid = buildPuzzleModel({ players: players(8), characters }, backend);
-    valid.fixActual("A", LordOfTyphon);
-    valid.fixActual("B", Poisoner);
-    valid.fixActual("H", Spy);
-    expect(await valid.solveAll({ limit: 1 })).toHaveLength(1);
-
-    const invalid = buildPuzzleModel({ players: players(8), characters }, backend);
-    invalid.fixActual("A", LordOfTyphon);
-    invalid.fixActual("C", Poisoner);
-    invalid.fixActual("D", Spy);
-    expect(await invalid.solveAll({ limit: 1 })).toEqual([]);
-  });
-
-  test("Lord of Typhon keeps three minions in one continuous line", async () => {
-    const characters = script(
-      LordOfTyphon,
-      Poisoner,
-      Spy,
-      Baron,
-      Drunk,
-      Recluse,
-      Saint,
-      Chef,
-      Empath,
-      Investigator,
-      Librarian,
-    );
-    const game = buildPuzzleModel({ players: players(10), characters }, backend);
-    game.fixActual("A", LordOfTyphon);
-    game.fixActual("C", Poisoner);
-    game.fixActual("E", Spy);
-    game.fixActual("G", Baron);
-
-    expect(await game.solveAll({ limit: 1 })).toEqual([]);
-  });
-
-  test("Xaan setup allows the Outsider count to define X", async () => {
-    const characters = script(Leviathan, Xaan, Drunk, Recluse, Saint, Chef, Empath, Investigator, Librarian);
-    const game = buildPuzzleModel({ players: players(8), characters }, backend);
-    game.fixActual("A", Xaan);
-    game.addTruth(game.outsiderCountIs(3));
-
-    const world = (await game.solveAll({ limit: 1 }))[0] as World;
-
-    expect(world).toBeDefined();
-    expect(characterTypeCounts(world, characters)).toEqual({
-      [CharacterType.Townsfolk]: 3,
-      [CharacterType.Outsider]: 3,
-      [CharacterType.Minion]: 1,
-      [CharacterType.Demon]: 1,
-    });
-  });
-
-  test("Marionette neighbors the Demon", async () => {
-    const characters = script(Imp, Marionette, Drunk, Recluse, Saint, Chef, Empath, Investigator, Librarian, Slayer);
-
-    const valid = buildPuzzleModel({ players: players(7), characters }, backend);
-    valid.fixActual("A", Marionette);
-    valid.fixActual("B", Imp);
-    expect(await valid.solveAll({ limit: 1 })).toHaveLength(1);
-
-    const invalid = buildPuzzleModel({ players: players(7), characters }, backend);
-    invalid.fixActual("A", Marionette);
-    invalid.fixActual("C", Imp);
-    expect(await invalid.solveAll({ limit: 1 })).toEqual([]);
+  test.each<[string, "legal" | "illegal", Table, NonNullable<Given["fixed"]>]>([
+    ["a Lord of Typhon between two Minions", "legal", TYPHON, { A: "Lord of Typhon", B: "Poisoner", H: "Spy" }],
+    ["a Lord of Typhon apart from two Minions", "illegal", TYPHON, { A: "Lord of Typhon", C: "Poisoner", D: "Spy" }],
+    [
+      "a broken line of three Minions",
+      "illegal",
+      TYPHON_10,
+      { A: "Lord of Typhon", C: "Poisoner", E: "Spy", G: "Baron" },
+    ],
+    ["a Marionette next to the Demon", "legal", MARIONETTE, { A: "Marionette", B: "Imp" }],
+    ["a Marionette apart from the Demon", "illegal", MARIONETTE, { A: "Marionette", C: "Imp" }],
+  ])("%s is %s", async (_name, verdict, script, fixed) => {
+    expect(await build(script, { fixed }).solveAll({ limit: 1 })).toHaveLength(verdict === "legal" ? 1 : 0);
   });
 });
-
-function players(count: number): string[] {
-  return Array.from({ length: count }, (_ignored, index) => String.fromCharCode("A".charCodeAt(0) + index));
-}
-
-function characterTypeCounts(world: World, characters: readonly RoleRef[]): Record<CharacterType, number> {
-  const types = new Map(characters.map((character) => [roleName(character), roleCharacterType(character)]));
-  const result = {
-    [CharacterType.Townsfolk]: 0,
-    [CharacterType.Outsider]: 0,
-    [CharacterType.Minion]: 0,
-    [CharacterType.Demon]: 0,
-  };
-  for (const actualRole of world.actual.values()) {
-    const characterType = types.get(actualRole);
-    if (characterType === undefined) throw new Error(`Unknown role in world: ${actualRole}`);
-    result[characterType] += 1;
-  }
-  return result;
-}

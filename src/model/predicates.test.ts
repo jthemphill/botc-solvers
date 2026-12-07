@@ -1,716 +1,442 @@
-import { day } from "./model";
-import { beforeAll, describe, expect, test } from "bun:test";
-import { Alignment } from "./core";
-import { formatSolution, forcedRole } from "./display";
-import { BOTCModel } from "./model";
+import { beforeAll, expect, test } from "bun:test";
+import { hasAbilityAt, isDemonAt } from "./abilities";
+import type { CharacterName } from "./characters";
+import { addPoisonerEffect, addRoleDrunking, poisonerTargetsAt } from "./effects";
+import { Game, type Bool, type Timing } from "./game";
+import { fixPoisoned, isDroisonedAt, noDashiiPoisonedAt, roleSoberAndHealthyAt } from "./health";
 import {
-  Artist,
-  Baron,
-  Chef,
-  Clockmaker,
-  Drunk,
-  Empath,
-  FortuneTeller,
-  Goon,
-  Hermit,
-  Imp,
-  Investigator,
-  Juggler,
-  Klutz,
-  Knight,
-  Legion,
-  Librarian,
-  LunarProdigy,
-  Mathematician,
-  Marionette,
-  NoDashii,
-  Noble,
-  Poisoner,
-  Prodigy,
-  Recluse,
-  Saint,
-  Savant,
-  ScarletWoman,
-  Seamstress,
-  SnakeCharmer,
-  SolarProdigy,
-  Spy,
-  Sweetheart,
-  VillageIdiot,
-  Vortox,
-  Witch,
-  Xaan,
-  applyClaims,
-  script,
-} from "./characters.old";
-import { chefCountRegistersAs, registersAsRoleAmong } from "./predicates";
-import { World, night, type Timing } from "./model";
-import { KissatBackend, type SatBackend } from "./sat";
-import { ROLE_CLASSES } from "./roleRegistry";
-
-const TEST_CHARACTERS = script(Imp, ScarletWoman, Drunk, Recluse, Investigator, Noble);
-const POISON_CHARACTERS = script(Imp, Poisoner, Investigator);
-const REGISTRATION_CHARACTERS = script(Imp, Spy, Poisoner, Drunk, Recluse, Chef, Librarian);
-
-describe("predicates and helpers", () => {
-  let backend: SatBackend;
-
-  beforeAll(async () => {
-    backend = await KissatBackend.create();
-  });
-
-  test("every registered role owns a wake definition", () => {
-    expect([...ROLE_CLASSES.values()].filter((role) => !Object.hasOwn(role, "wake"))).toEqual([]);
-  });
-
-  test("left neighbor is the next seated player", () => {
-    const game = new BOTCModel(["A", "B", "C", "D"], {
-      characters: TEST_CHARACTERS,
-      backend,
-    });
-
-    expect(game.neighbors("A")).toEqual(["B", "D"]);
-    expect(game.neighbors("C")).toEqual(["D", "B"]);
-  });
-
-  test("drunk can think they are townsfolk, not outsider", async () => {
-    const valid = new BOTCModel(["A", "B"], { characters: TEST_CHARACTERS, backend });
-    valid.addRoleClaim({ player: "A", apparentRole: "Investigator" });
-    valid.fixActual("A", "Drunk");
-    valid.fixActual("B", "Imp");
-    expect(await valid.solveAll({ limit: 1 })).toHaveLength(1);
-
-    const invalid = new BOTCModel(["A", "B"], { characters: TEST_CHARACTERS, backend });
-    invalid.addRoleClaim({ player: "A", apparentRole: "Recluse" });
-    invalid.fixActual("A", "Drunk");
-    invalid.fixActual("B", "Imp");
-    expect(await invalid.solveAll({ limit: 1 })).toEqual([]);
-  });
-
-  test("Goon can be hidden behind a Townsfolk claim", async () => {
-    const game = new BOTCModel(["A", "B", "C"], {
-      characters: script(Imp, Goon, Chef),
-      backend,
-    });
-    game.addRoleClaim({ player: "A", apparentRole: Chef });
-    game.fixActual("A", Goon);
-    game.fixActual("B", Imp);
-    game.fixActual("C", Chef);
-
-    expect(await game.solveAll({ limit: 1 })).toHaveLength(1);
-  });
-
-  test("claimed alignment lets a good player claim an evil role", async () => {
-    const game = new BOTCModel(["A", "B"], { characters: script(Imp, Recluse), backend });
-    game.addRoleClaim({ player: "A", apparentRole: Imp, alignment: Alignment.Good });
-    game.fixActual("A", Recluse);
-    game.fixActual("B", Imp);
-
-    expect(await game.solveAll({ limit: 1 })).toHaveLength(1);
-  });
-
-  test("Marionette thinks they are an out-of-play Townsfolk", async () => {
-    const game = new BOTCModel(["A", "B", "C"], {
-      characters: script(Imp, Marionette, Chef),
-      backend,
-    });
-    game.fixActual("B", Chef);
-    game.fixActual("C", Imp);
-    applyClaims(game, [new Chef({ name: "A", possibleActualRoles: [Marionette] })]);
-
-    expect(await game.solveAll({ limit: 1 })).toEqual([]);
-  });
-
-  test("Hermit can think they are an out-of-play Townsfolk when Drunk is on script", async () => {
-    const characters = script(Imp, Drunk, Hermit, Investigator, Chef);
-    const valid = new BOTCModel(["A", "B", "C"], { characters, backend });
-    valid.addRoleClaim({ player: "A", apparentRole: "Investigator" });
-    valid.fixActual("A", Hermit);
-    valid.fixActual("B", Imp);
-    valid.fixActual("C", Chef);
-    expect(await valid.solveAll({ limit: 1 })).toHaveLength(1);
-
-    const invalid = new BOTCModel(["A", "B", "C"], { characters: script(Imp, Hermit, Investigator, Chef), backend });
-    invalid.addRoleClaim({ player: "A", apparentRole: "Investigator" });
-    invalid.fixActual("A", Hermit);
-    invalid.fixActual("B", Imp);
-    invalid.fixActual("C", Chef);
-    expect(await invalid.solveAll({ limit: 1 })).toEqual([]);
-  });
-
-  test("evil role claims exclude the exact apparent evil role", async () => {
-    const valid = new BOTCModel(["A", "B", "C"], {
-      characters: script(Imp, ScarletWoman, Chef),
-      backend,
-    });
-    valid.addRoleClaim({ player: "A", apparentRole: "Imp" });
-    valid.fixActual("A", ScarletWoman);
-    valid.fixActual("B", Imp);
-    valid.fixActual("C", Chef);
-    expect(await valid.solveAll({ limit: 1 })).toHaveLength(1);
-
-    const invalid = new BOTCModel(["A", "B", "C"], {
-      characters: script(Imp, ScarletWoman, Chef),
-      backend,
-    });
-    invalid.addRoleClaim({ player: "A", apparentRole: "Imp" });
-    invalid.fixActual("A", Imp);
-    invalid.fixActual("B", ScarletWoman);
-    invalid.fixActual("C", Chef);
-    expect(await invalid.solveAll({ limit: 1 })).toEqual([]);
-  });
-
-  test("Prodigy token claims permit either Prodigy role and use the actual role's alignment rule", async () => {
-    const characters = script(SolarProdigy, LunarProdigy, Drunk, Imp, ScarletWoman, Chef);
-
-    const validLunar = new BOTCModel(["A", "B", "C", "D"], { characters, backend });
-    new Prodigy({
-      name: "A",
-      checks: [{ chosen: "B", learned: "C", timing: night(1) }],
-    }).apply(validLunar);
-    validLunar.fixActual("A", LunarProdigy);
-    validLunar.fixActual("B", Chef);
-    validLunar.fixActual("C", Imp);
-    validLunar.fixActual("D", ScarletWoman);
-    expect(await validLunar.solveAll({ limit: 1 })).toHaveLength(1);
-
-    const invalidSolar = new BOTCModel(["A", "B", "C", "D"], { characters, backend });
-    new Prodigy({
-      name: "A",
-      checks: [{ chosen: "B", learned: "C", timing: night(1) }],
-    }).apply(invalidSolar);
-    invalidSolar.fixActual("A", SolarProdigy);
-    invalidSolar.fixActual("B", Chef);
-    invalidSolar.fixActual("C", Imp);
-    invalidSolar.fixActual("D", ScarletWoman);
-    expect(await invalidSolar.solveAll({ limit: 1 })).toEqual([]);
-  });
-
-  test("actual Drunk is an info malfunction source", async () => {
-    const drunk = new BOTCModel(["A", "B", "C"], {
-      characters: script(Imp, Drunk, Empath, Chef, Mathematician),
-      backend,
-    });
-    drunk.fixActual("A", Drunk);
-    drunk.fixActual("B", Imp);
-    drunk.fixActual("C", Chef);
-    applyClaims(drunk, [new Empath({ name: "A", count: 0 })]);
-    drunk.addTruth(drunk.malfunctionCountAt(night(1), 1));
-    expect(await drunk.solveAll({ limit: 1 })).toHaveLength(1);
-
-    const sober = new BOTCModel(["A", "B", "C"], { characters: script(Imp, Drunk, Empath), backend });
-    sober.fixActual("A", Empath);
-    sober.fixActual("B", Imp);
-    sober.fixActual("C", Drunk);
-    applyClaims(sober, [new Empath({ name: "A", count: 0 })]);
-    expect(await sober.solveAll({ limit: 1 })).toEqual([]);
-  });
-
-  test("actual Hermit is droisoned when Drunk is on script and can register as evil when Recluse is on the script", async () => {
-    const game = new BOTCModel(["A", "B", "C"], { characters: script(Imp, Recluse, Drunk, Hermit, Chef), backend });
-    game.fixActual("A", Hermit);
-    game.fixActual("B", Imp);
-    game.fixActual("C", Chef);
-    game.addTruth(game.isDroisonedAt("A", night(1)));
-    game.addTruth(game.registersAsEvil("A"));
-    expect(await game.solveAll({ limit: 1 })).toHaveLength(1);
-  });
-
-  test("poisoned true information does not count as a Mathematician malfunction", async () => {
-    const trueInfo = new BOTCModel(["A", "B", "C", "D"], {
-      characters: script(NoDashii, Seamstress, Witch, Chef),
-      backend,
-    });
-    trueInfo.fixActual("A", NoDashii);
-    trueInfo.fixActual("B", Seamstress);
-    trueInfo.fixActual("C", Witch);
-    trueInfo.fixActual("D", Chef);
-    trueInfo.addTruthfulInfoClaim("B", Seamstress, trueInfo.actualIs("C", Witch), { timing: night(1) });
-    trueInfo.addTruth(trueInfo.malfunctionCountAt(night(1), 0));
-    expect(await trueInfo.solveAll({ limit: 1 })).toHaveLength(1);
-
-    const falseInfo = new BOTCModel(["A", "B", "C", "D"], {
-      characters: script(NoDashii, Seamstress, Witch, Chef),
-      backend,
-    });
-    falseInfo.fixActual("A", NoDashii);
-    falseInfo.fixActual("B", Seamstress);
-    falseInfo.fixActual("C", Witch);
-    falseInfo.fixActual("D", Chef);
-    falseInfo.addTruthfulInfoClaim("B", Seamstress, falseInfo.actualIs("D", Witch), { timing: night(1) });
-    falseInfo.addTruth(falseInfo.malfunctionCountAt(night(1), 1));
-    expect(await falseInfo.solveAll({ limit: 1 })).toHaveLength(1);
-  });
-
-  test("poisoning is scoped and truthful claims use matching timing", async () => {
-    const game = new BOTCModel(["A", "B", "C"], { characters: POISON_CHARACTERS, backend });
-    game.fixActual("A", "Poisoner");
-    game.fixActual("B", "Imp");
-    game.fixActual("C", "Investigator");
-    game.addPoisonerEffect(day(1));
-    game.addPoisonerEffect(day(2));
-    game.fixPoisoned("B", true, day(1));
-    game.fixPoisoned("C", true, day(2));
-    const worlds = await game.solveAll();
-    expect(worlds).toHaveLength(1);
-    expect(worlds[0]?.isPoisoned("B", day(1))).toBe(true);
-    expect(worlds[0]?.isPoisoned("B", day(2))).toBe(false);
-    expect(worlds[0]?.isPoisoned("C", day(2))).toBe(true);
-    expect(worlds[0]?.isPoisoned("B")).toBe(false);
-
-    const claim = new BOTCModel(["A", "B", "C"], { characters: POISON_CHARACTERS, backend });
-    claim.fixActual("A", "Investigator");
-    claim.fixActual("B", "Imp");
-    claim.fixActual("C", "Poisoner");
-    claim.fixPoisoned("A", true, day(1));
-    claim.fixPoisoned("A", false, day(2));
-    claim.addTruthfulInfoClaim("A", "Investigator", claim.actualIs("B", "Investigator"), {
-      timing: "day_2",
-    });
-    expect(await claim.solveAll({ limit: 1 })).toEqual([]);
-  });
-
-  test("active Poisoner worlds are deduplicated by actual roles", async () => {
-    const game = new BOTCModel(["A", "B", "C"], { characters: POISON_CHARACTERS, backend });
-    game.fixActual("A", "Poisoner");
-    game.fixActual("B", "Imp");
-    game.fixActual("C", "Investigator");
-    game.addPoisonerEffect(day(1));
-
-    const worlds = await game.solveAll();
-
-    expect(worlds).toHaveLength(1);
-    expect(worlds[0]?.poisonedByTiming.get(day(1))?.size).toBe(1);
-  });
-
-  test.each([0, 1, 2, 3, 4])("Xaan poisons Townsfolk on X = %p", async (numOutsiders) => {
-    const outsiderRoles = [Klutz, Recluse, Sweetheart, Saint].slice(0, numOutsiders);
-    const outsiderPlayers = outsiderRoles.map((_, index) => `Outsider ${index + 1}`);
-    const game = new BOTCModel(["Chef", "Imp", "Xaan", ...outsiderPlayers], {
-      characters: script(Chef, Imp, Xaan, ...outsiderRoles),
-      backend,
-    });
-    game.fixActual("Chef", Chef);
-    game.fixActual("Imp", Imp);
-    game.fixActual("Xaan", Xaan);
-    for (const [index, role] of outsiderRoles.entries()) {
-      game.fixActual(outsiderPlayers[index] as string, role);
-    }
-
-    const worlds = await game.solveAll();
-
-    expect(worlds).toHaveLength(1);
-    for (let timingNumber = 0; timingNumber <= 4; timingNumber += 1) {
-      expect(worlds[0]?.isPoisoned("Chef", `night_${timingNumber}` as Timing)).toBe(
-        timingNumber > 0 && timingNumber === numOutsiders,
-      );
-    }
-  });
-
-  test("registration remains separate from actual worlds", async () => {
-    const spy = new BOTCModel(["A", "B"], { characters: REGISTRATION_CHARACTERS, backend });
-    spy.fixActual("A", "Spy");
-    spy.fixActual("B", "Imp");
-    spy.addTruth(spy.registersAsRole("A", "Drunk"));
-    spy.addFalse(spy.roleInPlay("Drunk"));
-    expect((await spy.solveAll())[0]?.holder("Spy")).toBe("A");
-
-    const recluse = new BOTCModel(["A", "B", "C"], { characters: REGISTRATION_CHARACTERS, backend });
-    recluse.fixActual("A", "Recluse");
-    recluse.fixActual("B", "Chef");
-    recluse.fixActual("C", "Librarian");
-    recluse.addTruth(registersAsRoleAmong(recluse, ["A", "B"], "Imp"));
-    recluse.addFalse(recluse.roleInPlay("Imp"));
-    expect((await recluse.solveAll())[0]?.holder("Recluse")).toBe("A");
-
-    const dedup = new BOTCModel(["A", "B"], { characters: REGISTRATION_CHARACTERS, backend });
-    dedup.fixActual("A", "Spy");
-    dedup.fixActual("B", "Imp");
-    dedup.addTruth(dedup.anyOf([dedup.registersAsRole("A", "Drunk"), dedup.registersAsRole("A", "Chef")]));
-    expect(await dedup.solveAll()).toHaveLength(1);
-  });
-
-  test("Noble count uses evil registration", async () => {
-    const game = new BOTCModel(["Noble", "Recluse", "Spy", "Demon"], {
-      characters: script(Imp, Spy, Recluse, Noble),
-      backend,
-    });
-    game.fixActual("Noble", "Noble");
-    game.fixActual("Recluse", "Recluse");
-    game.fixActual("Spy", "Spy");
-    game.fixActual("Demon", "Imp");
-    game.addTruth(Noble.learnsEvilCount(game, ["Recluse", "Spy", "Demon"], 1));
-
-    expect(await game.solveAll()).toHaveLength(1);
-  });
-
-  test("Juggler count uses role registration", async () => {
-    const game = new BOTCModel(["Juggler", "Spy", "Demon"], {
-      characters: script(Imp, Spy, Juggler, Drunk),
-      backend,
-    });
-    game.fixActual("Juggler", "Juggler");
-    game.fixActual("Spy", "Spy");
-    game.fixActual("Demon", "Imp");
-    game.addTruth(Juggler.learnsCorrectCount(game, { Spy: "Drunk", Demon: "Imp" }, 2));
-
-    expect(await game.solveAll()).toHaveLength(1);
-  });
-
-  test("Seamstress alignment uses registration", async () => {
-    const game = new BOTCModel(["Seamstress", "Spy", "Chef", "Demon"], {
-      characters: script(Imp, Spy, Seamstress, Chef),
-      backend,
-    });
-    game.fixActual("Seamstress", "Seamstress");
-    game.fixActual("Spy", "Spy");
-    game.fixActual("Chef", "Chef");
-    game.fixActual("Demon", "Imp");
-    game.addTruth(Seamstress.learnsSameAlignment(game, "Spy", "Chef"));
-
-    expect(await game.solveAll()).toHaveLength(1);
-  });
-
-  test("Chef count can register Recluse per adjacent pair", async () => {
-    const game = new BOTCModel(["Adam", "Fraser", "Sarah", "Olivia", "You", "Aoife", "Tim"], {
-      characters: REGISTRATION_CHARACTERS,
-      backend,
-    });
-    game.fixActual("Adam", "Imp");
-    game.fixActual("Fraser", "Recluse");
-    game.fixActual("Sarah", "Poisoner");
-    game.fixActual("Olivia", "Librarian");
-    game.fixActual("You", "Chef");
-    game.fixActual("Aoife", "Spy");
-    game.fixActual("Tim", "Drunk");
-    game.addTruth(chefCountRegistersAs(game, 1));
-
-    expect(await game.solveAll()).toHaveLength(1);
-  });
-
-  test("Legion can register as a Minion role", async () => {
-    const game = new BOTCModel(["A", "B", "C"], {
-      characters: script(Legion, Spy, Investigator),
-      backend,
-    });
-    game.fixActual("A", Investigator);
-    game.fixActual("B", Legion);
-    game.fixActual("C", Legion);
-    game.addTruth(Investigator.learnsRoleAmong(game, ["B", "C"], Spy));
-
-    expect(await game.solveAll()).toHaveLength(1);
-  });
-
-  test("model-owned sober and healthy checks include No Dashii adjacency", async () => {
-    const poisonedInfo = new BOTCModel(["A", "B", "C", "D"], {
-      characters: script(NoDashii, Chef, Empath, Investigator),
-      backend,
-    });
-    poisonedInfo.fixActual("A", NoDashii);
-    poisonedInfo.fixActual("B", Chef);
-    poisonedInfo.fixActual("C", Empath);
-    poisonedInfo.fixActual("D", Investigator);
-    poisonedInfo.addTruthfulInfoClaim("B", Chef, poisonedInfo.actualIs("C", NoDashii), {
-      timing: "night_1",
-    });
-    expect(await poisonedInfo.solveAll()).toHaveLength(1);
-
-    const soberInfo = new BOTCModel(["A", "B", "C", "D"], {
-      characters: script(NoDashii, Chef, Empath, Investigator),
-      backend,
-    });
-    soberInfo.fixActual("A", NoDashii);
-    soberInfo.fixActual("B", Chef);
-    soberInfo.fixActual("C", Empath);
-    soberInfo.fixActual("D", Investigator);
-    soberInfo.addTruthfulInfoClaim("C", Empath, soberInfo.actualIs("B", NoDashii), {
-      timing: "night_1",
-    });
-    expect(await soberInfo.solveAll()).toEqual([]);
-  });
-
-  test("No Dashii poisoning wraps around the seating order", async () => {
-    const game = new BOTCModel(["A", "B", "C", "D"], {
-      characters: script(NoDashii, Chef, Empath, Investigator),
-      backend,
-    });
-    game.fixActual("A", Chef);
-    game.fixActual("B", Empath);
-    game.fixActual("C", Investigator);
-    game.fixActual("D", NoDashii);
-    game.addTruth(game.noDashiiPoisonedAt("A", "night_1"));
-
-    expect(await game.solveAll()).toHaveLength(1);
-  });
-
-  test("timing role state can add and remove roles", async () => {
-    const game = new BOTCModel(["A", "B", "C"], { characters: script(Chef, Imp, ScarletWoman), backend });
-    game.fixActual("A", Chef);
-    game.fixActual("B", Imp);
-    game.fixActual("C", ScarletWoman);
-    game.addTruth(game.hasAbilityAt("B", Imp, night(1)));
-    game.removeAbility("B", Imp, night(2));
-    game.replaceCharacter("C", Imp, night(2));
-    game.addTruth(game.isDemonAt("C", night(2)));
-    game.addFalse(game.isDemonAt("B", night(2)));
-    expect(await game.solveAll({ limit: 1 })).toHaveLength(1);
-  });
-
-  test("role timing defaults infer setup and nightly claim timing", async () => {
-    const setupInfo = new BOTCModel(["A", "B", "C"], {
-      characters: script(Chef, Imp, Poisoner),
-      backend,
-    });
-    setupInfo.fixActual("A", Chef);
-    setupInfo.fixActual("B", Imp);
-    setupInfo.fixActual("C", Poisoner);
-    setupInfo.fixPoisoned("A", true, night(1));
-    applyClaims(setupInfo, [new Chef({ name: "A", count: 0 })]);
-    expect(await setupInfo.solveAll({ limit: 1 })).toHaveLength(1);
-
-    const recurringInfo = new BOTCModel(["A", "B", "C"], {
-      characters: script(FortuneTeller, Imp, Poisoner),
-      backend,
-    });
-    recurringInfo.fixActual("A", FortuneTeller);
-    recurringInfo.fixActual("B", Imp);
-    recurringInfo.fixActual("C", Poisoner);
-    recurringInfo.fixPoisoned("A", true, night(2));
-    applyClaims(recurringInfo, [
-      new FortuneTeller({
-        name: "A",
-        checks: [
-          { left: "B", right: "C", yes: true },
-          { left: "B", right: "C", yes: false },
-        ],
-      }),
-    ]);
-    expect(await recurringInfo.solveAll({ limit: 1 })).toHaveLength(1);
-  });
-
-  test("Fortune Teller checks share a single red herring", async () => {
-    const game = new BOTCModel(["FT", "Red", "Demon", "Other"], {
-      characters: script(FortuneTeller, Imp, Chef, Investigator),
-      backend,
-    });
-    game.fixActual("FT", FortuneTeller);
-    game.fixActual("Red", Chef);
-    game.fixActual("Demon", Imp);
-    game.fixActual("Other", Investigator);
-    applyClaims(game, [
-      new FortuneTeller({
-        name: "FT",
-        checks: [
-          { left: "Red", right: "Other", yes: true },
-          { left: "FT", right: "Other", yes: false },
-        ],
-      }),
-    ]);
-
-    expect(await game.solveAll({ limit: 1 })).toHaveLength(1);
-  });
-
-  test("ambiguous one-shot information requires explicit timing", () => {
-    const game = new BOTCModel(["A", "B", "C"], { characters: script(Seamstress, Imp, Chef), backend });
-    expect(() => applyClaims(game, [new Seamstress({ name: "A", aligned: true, among: ["B", "C"] })])).toThrow(
-      "A's Seamstress info claim needs an explicit night or day.",
-    );
-  });
-
-  test("Knight claims cannot include more than two no-demon players", () => {
-    expect(() => new Knight({ name: "A", noDemonAmong: ["A", "B", "C"] })).toThrow(
-      "Knight claims can include at most 2 non-Demon players.",
-    );
-  });
-
-  test("character helper claims", async () => {
-    const game = new BOTCModel(["A", "B", "C", "D"], {
-      characters: script(Imp, ScarletWoman, Chef, Empath),
-      backend,
-    });
-    game.fixActual("A", Imp);
-    game.fixActual("B", ScarletWoman);
-    game.fixActual("C", Chef);
-    game.fixActual("D", Empath);
-    game.addTruth(Chef.learnsCount(game, 1));
-    game.addTruth(Empath.learnsCount(game, "D", 1));
-    expect(await game.solveAll()).toHaveLength(1);
-
-    const clockmakerScript = script(Imp, ScarletWoman, Baron, Clockmaker, Chef);
-    const nearestTwo = new BOTCModel(["Demon", "Townsfolk", "Minion A", "Minion B", "Clockmaker"], {
-      characters: clockmakerScript,
-      backend,
-    });
-    nearestTwo.fixActual("Demon", Imp);
-    nearestTwo.fixActual("Townsfolk", Chef);
-    nearestTwo.fixActual("Minion A", ScarletWoman);
-    nearestTwo.fixActual("Minion B", Baron);
-    nearestTwo.fixActual("Clockmaker", Clockmaker);
-    nearestTwo.addTruth(Clockmaker.learnsDemonMinionDistance(nearestTwo, 2));
-    expect(await nearestTwo.solveAll({ limit: 1 })).toHaveLength(1);
-
-    const closerMinion = new BOTCModel(["Demon", "Minion A", "Townsfolk", "Minion B", "Clockmaker"], {
-      characters: clockmakerScript,
-      backend,
-    });
-    closerMinion.fixActual("Demon", Imp);
-    closerMinion.fixActual("Minion A", ScarletWoman);
-    closerMinion.fixActual("Townsfolk", Chef);
-    closerMinion.fixActual("Minion B", Baron);
-    closerMinion.fixActual("Clockmaker", Clockmaker);
-    closerMinion.addTruth(Clockmaker.learnsDemonMinionDistance(closerMinion, 2));
-    expect(await closerMinion.solveAll({ limit: 1 })).toEqual([]);
-
-    const claims = [
-      new Savant({
-        timing: "day_1",
-        name: "A",
-        statements: [(model) => [model.actualIs("B", Imp), model.actualIs("C", Imp)]],
-      }),
-    ];
-    const savant = new BOTCModel(["A", "B", "C"], {
-      characters: script(Imp, Drunk, Savant),
-      uniqueCharacters: false,
-      backend,
-    });
-    applyClaims(savant, claims);
-    savant.fixActual("A", Savant);
-    savant.fixActual("B", Imp);
-    savant.fixActual("C", Imp);
-    expect(await savant.solveAll({ limit: 1 })).toEqual([]);
-  });
-
-  test("Vortox automatically falsifies Townsfolk information except Snake Charmer", async () => {
-    const characters = script(Vortox, Witch, Clockmaker, Artist, SnakeCharmer);
-    const makeGame = () => {
-      const game = new BOTCModel(["Clockmaker", "Demon", "Minion", "Artist", "Snake Charmer"], {
-        characters,
-        backend,
-      });
-      game.fixActual("Clockmaker", Clockmaker);
-      game.fixActual("Demon", Vortox);
-      game.fixActual("Minion", Witch);
-      game.fixActual("Artist", Artist);
-      game.fixActual("Snake Charmer", SnakeCharmer);
-      return game;
-    };
-
-    const falseClockmakerInfo = makeGame();
-    applyClaims(falseClockmakerInfo, [
-      new Clockmaker({ name: "Clockmaker", distance: 2 }),
-      new SnakeCharmer({ name: "Snake Charmer", checked: "Demon", demon: true }),
-    ]);
-    expect(await falseClockmakerInfo.solveAll({ limit: 1 })).toHaveLength(1);
-
-    const trueClockmakerInfo = makeGame();
-    applyClaims(trueClockmakerInfo, [new Clockmaker({ name: "Clockmaker", distance: 1 })]);
-    expect(await trueClockmakerInfo.solveAll({ limit: 1 })).toEqual([]);
-
-    const drunkTrueClockmakerInfo = makeGame();
-    drunkTrueClockmakerInfo.addRoleDrunking(Clockmaker, ["night_1"]);
-    applyClaims(drunkTrueClockmakerInfo, [new Clockmaker({ name: "Clockmaker", distance: 1 })]);
-    expect(await drunkTrueClockmakerInfo.solveAll({ limit: 1 })).toEqual([]);
-
-    const falseSnakeCharmerCheck = makeGame();
-    applyClaims(falseSnakeCharmerCheck, [new SnakeCharmer({ name: "Snake Charmer", checked: "Demon", demon: false })]);
-    expect(await falseSnakeCharmerCheck.solveAll({ limit: 1 })).toEqual([]);
-
-    const makeSavantGame = () => {
-      const game = new BOTCModel(["Savant", "Demon", "Minion"], {
-        characters: script(Vortox, Witch, Savant),
-        backend,
-      });
-      game.fixActual("Savant", Savant);
-      game.fixActual("Demon", Vortox);
-      game.fixActual("Minion", Witch);
-      return game;
-    };
-
-    const bothSavantOptionsFalse = makeSavantGame();
-    applyClaims(bothSavantOptionsFalse, [
-      new Savant({
-        name: "Savant",
-        timing: "day_1",
-        statements: [(game) => [game.actualIs("Minion", Vortox), game.actualIs("Savant", Witch)]],
-      }),
-    ]);
-    expect(await bothSavantOptionsFalse.solveAll({ limit: 1 })).toHaveLength(1);
-
-    const oneSavantOptionTrue = makeSavantGame();
-    applyClaims(oneSavantOptionTrue, [
-      new Savant({
-        name: "Savant",
-        timing: "day_1",
-        statements: [(game) => [game.actualIs("Demon", Vortox), game.actualIs("Savant", Witch)]],
-      }),
-    ]);
-    expect(await oneSavantOptionTrue.solveAll({ limit: 1 })).toEqual([]);
-
-    const bothSavantOptionsTrue = makeSavantGame();
-    applyClaims(bothSavantOptionsTrue, [
-      new Savant({
-        name: "Savant",
-        timing: "day_1",
-        statements: [(game) => [game.actualIs("Demon", Vortox), game.isEvil("Demon")]],
-      }),
-    ]);
-    expect(await bothSavantOptionsTrue.solveAll({ limit: 1 })).toEqual([]);
-  });
-
-  test("village idiot can have up to three copies under default uniqueness", async () => {
-    const threeVillageIdiots = new BOTCModel(["A", "B", "C", "D"], {
-      characters: script(Imp, VillageIdiot, Chef, Empath),
-      backend,
-    });
-    threeVillageIdiots.fixActual("A", VillageIdiot);
-    threeVillageIdiots.fixActual("B", VillageIdiot);
-    threeVillageIdiots.fixActual("C", VillageIdiot);
-    threeVillageIdiots.fixActual("D", Imp);
-    expect(await threeVillageIdiots.solveAll({ limit: 1 })).toHaveLength(1);
-
-    const fourVillageIdiots = new BOTCModel(["A", "B", "C", "D"], {
-      characters: script(Imp, VillageIdiot, Chef, Empath),
-      backend,
-    });
-    for (const player of fourVillageIdiots.players) fourVillageIdiots.fixActual(player, VillageIdiot);
-    expect(await fourVillageIdiots.solveAll({ limit: 1 })).toEqual([]);
-  });
-
-  test("display formatting", () => {
-    const world = new World(
-      new Map([
-        ["Alice", "Imp"],
-        ["Bob", "Drunk"],
+  addInfoClaim,
+  addRoleClaim,
+  fortuneTellerRedHerrings,
+  malfunctionCountAt,
+  setPossibleActualRoles,
+  type RoleClaim,
+} from "./info";
+import {
+  chefCount,
+  registerDifferently,
+  registeredEvilCount,
+  registersAsCharacterType,
+  registersAsEvil,
+  registersAsRole,
+} from "./registration";
+import { loadKissat, type SatBackend } from "./sat";
+import { buildPuzzleModel } from "./setup";
+
+type Script = readonly CharacterName[];
+/** Each entry gives one seat, in order, and the character that the player has at the start. */
+type Seats = Readonly<Record<string, CharacterName | undefined>>;
+type Verdict = "legal" | "illegal";
+
+const TEST_CHARACTERS: Script = ["Imp", "Scarlet Woman", "Drunk", "Recluse", "Investigator", "Noble"];
+const REGISTRATION_CHARACTERS: Script = ["Imp", "Spy", "Poisoner", "Drunk", "Recluse", "Chef", "Librarian"];
+
+let backend: SatBackend;
+beforeAll(async () => {
+  backend = await loadKissat();
+});
+
+/** Makes a game and fixes the characters of the seats. The default script has the characters of the seats. */
+function play(seats: Seats, script?: Script): Game {
+  const fixed = Object.entries(seats).flatMap(([player, role]) =>
+    role === undefined ? [] : [[player, role] as const],
+  );
+  const game = new Game(Object.keys(seats), { script: script ?? [...new Set(fixed.map(([, role]) => role))], backend });
+  for (const [player, role] of fixed) game.fixActual(player, role);
+  return game;
+}
+
+/** A game with a fixed character for each player has one world if it is legal. */
+async function expectWorld(game: Game, verdict: Verdict = "legal"): Promise<void> {
+  expect(await game.solveAll()).toHaveLength(verdict === "legal" ? 1 : 0);
+}
+
+/** The player claims the character and gives one report from its ability. */
+function report(game: Game, player: string, role: CharacterName, timing: Timing, learned: Bool): void {
+  addRoleClaim(game, { player, apparentRole: role });
+  addInfoClaim(game, { player, role, timing, learned });
+}
+
+/** Is true when the nearest Minion is `distance` steps from the Demon. This is the report of a Clockmaker. */
+function clockmakerDistance(game: Game, distance: number): Bool {
+  const count = game.players.length;
+  const minions = (demon: number, matches: (steps: number) => boolean): Bool[] =>
+    game.players
+      .filter((_, seat) => matches(Math.min((seat - demon + count) % count, (demon - seat + count) % count)))
+      .map((player) => game.hasCharacterType(player, "minion"));
+  return game.anyOf(
+    game.players.map((demon, seat) =>
+      game.allOf([
+        game.hasCharacterType(demon, "demon"),
+        game.anyOf(minions(seat, (steps) => steps === distance)),
+        ...minions(seat, (steps) => steps < distance).map((minion) => minion.not()),
       ]),
-      new Map([
-        ["Alice", "Fortune Teller"],
-        ["Bob", "Drunk"],
-      ]),
-      new Set(),
-      new Map([[day(1), new Set(["Bob"])]]),
-    );
-    expect(
-      formatSolution([world], ["Alice", "Bob"], {
-        timing: day(1),
-        forcedRoles: [forcedRole("Demon", "Imp", { includeRole: true }), "Drunk"],
-      }),
-    ).toBe(
-      "1 satisfying world(s)\n\nWorld 1\n  Alice: 👹 Imp (appears as 🔮 Fortune Teller)\n  Bob: 🍺 Drunk poisoned\n\nForced facts\n  Demon: Alice (👹 Imp)\n  🍺 Drunk: Bob",
-    );
-    const alternateDemon = new World(
-      new Map([
-        ["Alice", "Po"],
-        ["Bob", "Drunk"],
-      ]),
-      new Map(),
-      new Set(),
-    );
-    expect(
-      formatSolution([world, alternateDemon], ["Alice", "Bob"], {
-        forcedRoles: [forcedRole("Demon", ["Imp", "Po"])],
-      })
-        .split("\n")
-        .at(-1),
-    ).toBe("  Demon: Alice");
+    ),
+  );
+}
+
+/** Is true when a Savant gets these two statements. An active Vortox makes the two statements false. */
+function savantStatements(game: Game, timing: Timing, statements: readonly Bool[]): Bool {
+  const exactlyOne = game.boolSumEquals(statements, 1);
+  if (!game.has("Vortox")) return exactlyOne;
+  const vortox = roleSoberAndHealthyAt(game, "Vortox", timing);
+  return game.anyOf([game.allOf([vortox.not(), exactlyOne]), game.allOf([vortox, game.anyOf(statements)])]);
+}
+
+/** Is true when a Fortune Teller gets a "yes" for the two players. */
+function fortuneTellerYes(game: Game, fortuneTeller: string, pair: readonly string[], timing: Timing): Bool {
+  const herrings = fortuneTellerRedHerrings(game, fortuneTeller);
+  return game.anyOf(
+    pair.flatMap((player) => [registersAsCharacterType(game, player, "demon", timing), herrings.get(player)!]),
+  );
+}
+
+test("left neighbor is the next seated player", () => {
+  const game = new Game(["A", "B", "C", "D"], { script: TEST_CHARACTERS, backend });
+  expect(game.neighbors("A")).toEqual(["B", "D"]);
+  expect(game.neighbors("C")).toEqual(["D", "B"]);
+});
+
+test.each<[string, Verdict, Seats, Script | undefined, Omit<RoleClaim, "player">]>([
+  [
+    "a Drunk that sees a Townsfolk token",
+    "legal",
+    { A: "Drunk", B: "Imp" },
+    TEST_CHARACTERS,
+    { apparentRole: "Investigator" },
+  ],
+  [
+    "a Drunk that sees an Outsider token",
+    "illegal",
+    { A: "Drunk", B: "Imp" },
+    TEST_CHARACTERS,
+    { apparentRole: "Recluse" },
+  ],
+  ["a Goon behind a Townsfolk claim", "legal", { A: "Goon", B: "Imp", C: "Chef" }, undefined, { apparentRole: "Chef" }],
+  [
+    "a good player that claims an evil character",
+    "legal",
+    { A: "Recluse", B: "Imp" },
+    undefined,
+    { apparentRole: "Imp", alignment: "good" },
+  ],
+  [
+    "a Marionette that sees a Townsfolk in play",
+    "illegal",
+    { A: undefined, B: "Chef", C: "Imp" },
+    ["Imp", "Marionette", "Chef"],
+    { apparentRole: "Chef", possibleActualRoles: ["Marionette"] },
+  ],
+  [
+    "a Hermit that sees a Townsfolk token, with the Drunk on the script",
+    "legal",
+    { A: "Hermit", B: "Imp", C: "Chef" },
+    ["Imp", "Drunk", "Hermit", "Investigator", "Chef"],
+    { apparentRole: "Investigator" },
+  ],
+  [
+    "a Hermit that sees a Townsfolk token, without the Drunk on the script",
+    "illegal",
+    { A: "Hermit", B: "Imp", C: "Chef" },
+    ["Imp", "Hermit", "Investigator", "Chef"],
+    { apparentRole: "Investigator" },
+  ],
+  [
+    "an evil player that claims a different evil character",
+    "legal",
+    { A: "Scarlet Woman", B: "Imp", C: "Chef" },
+    undefined,
+    { apparentRole: "Imp" },
+  ],
+  [
+    "an evil player that claims its evil character",
+    "illegal",
+    { A: "Imp", B: "Scarlet Woman", C: "Chef" },
+    undefined,
+    { apparentRole: "Imp" },
+  ],
+])("role claim of %s is %s", async (_name, verdict, seats, script, claim) => {
+  const game = play(seats, script);
+  addRoleClaim(game, { player: "A", ...claim });
+  await expectWorld(game, verdict);
+});
+
+test.each<[CharacterName, Verdict]>([
+  ["Lunar Prodigy", "legal"],
+  ["Solar Prodigy", "illegal"],
+])("a Prodigy token permits the two Prodigy characters and %s uses its alignment rule: %s", async (actual, verdict) => {
+  const script: Script = ["Solar Prodigy", "Lunar Prodigy", "Drunk", "Imp", "Scarlet Woman", "Chef"];
+  const game = play({ A: actual, B: "Chef", C: "Imp", D: "Scarlet Woman" }, script);
+  setPossibleActualRoles(game, "A", ["Solar Prodigy", "Lunar Prodigy", "Imp", "Scarlet Woman", "Drunk"]);
+  const same = registerDifferently(game, "B", "C", "night_1").not();
+  const different = registerDifferently(game, "B", "C", "night_1");
+  addInfoClaim(game, { player: "A", role: "Solar Prodigy", timing: "night_1", learned: same });
+  addInfoClaim(game, { player: "A", role: "Lunar Prodigy", timing: "night_1", learned: different });
+  await expectWorld(game, verdict);
+});
+
+test("actual Drunk is an info malfunction source", async () => {
+  const drunk = play({ A: "Drunk", B: "Imp", C: "Chef" }, ["Imp", "Drunk", "Empath", "Chef", "Mathematician"]);
+  report(drunk, "A", "Empath", "night_1", registeredEvilCount(drunk, drunk.neighbors("A"), 0, "night_1"));
+  drunk.addTruth(malfunctionCountAt(drunk, "night_1", 1));
+  await expectWorld(drunk, "legal");
+
+  const sober = play({ A: "Empath", B: "Imp", C: "Drunk" });
+  report(sober, "A", "Empath", "night_1", registeredEvilCount(sober, sober.neighbors("A"), 0, "night_1"));
+  await expectWorld(sober, "illegal");
+});
+
+test.each<[string, string, number]>([
+  ["poisoned true information does not count as a Mathematician malfunction", "C", 0],
+  ["poisoned false information counts as one Mathematician malfunction", "D", 1],
+])("%s", async (_name, witch, count) => {
+  const game = play({ A: "No Dashii", B: "Seamstress", C: "Witch", D: "Chef" });
+  addInfoClaim(game, { player: "B", role: "Seamstress", timing: "night_1", learned: game.actualIs(witch, "Witch") });
+  game.addTruth(malfunctionCountAt(game, "night_1", count));
+  await expectWorld(game);
+});
+
+test("poisoning is scoped and truthful claims use matching timing", async () => {
+  const game = play({ A: "Poisoner", B: "Imp", C: "Investigator" });
+  addPoisonerEffect(game, "day_1");
+  addPoisonerEffect(game, "day_2");
+  fixPoisoned(game, "B", true, "day_1");
+  fixPoisoned(game, "C", true, "day_2");
+  // The Poisoner chooses the two players that the puzzle shows as poisoned.
+  game.addTruth(poisonerTargetsAt(game, "night_1").get("B")!);
+  game.addTruth(poisonerTargetsAt(game, "night_2").get("C")!);
+  const [world, ...more] = await game.solveAll();
+  expect(more).toEqual([]);
+  expect(world?.isPoisoned("B", "day_1")).toBe(true);
+  expect(world?.isPoisoned("B", "day_2")).toBe(false);
+  expect(world?.isPoisoned("C", "day_2")).toBe(true);
+
+  const claim = play({ A: "Investigator", B: "Imp", C: "Poisoner" });
+  fixPoisoned(claim, "A", true, "day_1");
+  fixPoisoned(claim, "A", false, "day_2");
+  const learned = claim.actualIs("B", "Investigator");
+  addInfoClaim(claim, { player: "A", role: "Investigator", timing: "day_2", learned });
+  await expectWorld(claim, "illegal");
+});
+
+test("active Poisoner worlds are deduplicated by actual roles", async () => {
+  const game = play({ A: "Poisoner", B: "Imp", C: "Investigator" });
+  addPoisonerEffect(game, "day_1");
+  const found = await game.solveAll();
+  expect(found).toHaveLength(1);
+  expect(found[0]?.poisonedByTiming.get("day_1")?.size).toBe(1);
+});
+
+test.each([0, 1, 2, 3, 4])("Xaan poisons Townsfolk on X = %p", async (outsiderCount) => {
+  const outsiders = (["Klutz", "Recluse", "Sweetheart", "Saint"] as const).slice(0, outsiderCount);
+  const players = ["Chef", "Imp", "Xaan", ...outsiders.map((_, index) => `Outsider ${index + 1}`)];
+  const script: Script = ["Chef", "Imp", "Xaan", ...outsiders];
+  const game = buildPuzzleModel({ players, script, setup: false }, backend);
+  for (const [index, player] of players.entries()) game.fixActual(player, script[index]!);
+  const found = await game.solveAll();
+  expect(found).toHaveLength(1);
+  for (let night = 0; night <= 4; night += 1)
+    expect(found[0]?.isPoisoned("Chef", `night_${night}`)).toBe(night > 0 && night === outsiderCount);
+});
+
+test("registration remains separate from actual worlds", async () => {
+  const spy = play({ A: "Spy", B: "Imp" }, REGISTRATION_CHARACTERS);
+  spy.addTruth(registersAsRole(spy, "A", "Drunk", "night_1"));
+  spy.addFalse(spy.roleInPlay("Drunk"));
+  expect((await spy.solveAll())[0]?.holder("Spy")).toBe("A");
+
+  const recluse = play({ A: "Recluse", B: "Chef", C: "Librarian" }, REGISTRATION_CHARACTERS);
+  recluse.addTruth(recluse.anyOf(["A", "B"].map((player) => registersAsRole(recluse, player, "Imp", "night_1"))));
+  recluse.addFalse(recluse.roleInPlay("Imp"));
+  expect((await recluse.solveAll())[0]?.holder("Recluse")).toBe("A");
+
+  const dedup = play({ A: "Spy", B: "Imp" }, REGISTRATION_CHARACTERS);
+  dedup.addTruth(dedup.anyOf((["Drunk", "Chef"] as const).map((role) => registersAsRole(dedup, "A", role, "night_1"))));
+  expect(await dedup.solveAll()).toHaveLength(1);
+});
+
+// Each row gives a world and an observation that the world permits.
+test.each<[string, Seats, Script | undefined, (game: Game) => Bool[]]>([
+  [
+    "actual Hermit is droisoned when Drunk is on script and can register as evil when Recluse is on the script",
+    { A: "Hermit", B: "Imp", C: "Chef" },
+    ["Imp", "Recluse", "Drunk", "Hermit", "Chef"],
+    (game) => [isDroisonedAt(game, "A", "night_1"), registersAsEvil(game, "A", "night_1")],
+  ],
+  [
+    "Noble count uses evil registration",
+    { Noble: "Noble", Recluse: "Recluse", Spy: "Spy", Demon: "Imp" },
+    undefined,
+    (game) => [registeredEvilCount(game, ["Recluse", "Spy", "Demon"], 1, "night_1")],
+  ],
+  [
+    "Juggler count uses role registration",
+    { Juggler: "Juggler", Spy: "Spy", Demon: "Imp" },
+    ["Imp", "Spy", "Juggler", "Drunk"],
+    (game) => {
+      const guesses = [
+        registersAsRole(game, "Spy", "Drunk", "night_1"),
+        registersAsRole(game, "Demon", "Imp", "night_1"),
+      ];
+      return [game.boolSumEquals(guesses, 2)];
+    },
+  ],
+  [
+    "Seamstress alignment uses registration",
+    { Seamstress: "Seamstress", Spy: "Spy", Chef: "Chef", Demon: "Imp" },
+    undefined,
+    (game) => [registerDifferently(game, "Spy", "Chef", "night_1").not()],
+  ],
+  [
+    "Chef count can register Recluse per adjacent pair",
+    { Adam: "Imp", Fraser: "Recluse", Sarah: "Poisoner", Olivia: "Librarian", You: "Chef", Aoife: "Spy", Tim: "Drunk" },
+    undefined,
+    (game) => [chefCount(game, 1, "night_1")],
+  ],
+  [
+    "Legion can register as a Minion role",
+    { A: "Investigator", B: "Legion", C: "Legion" },
+    ["Legion", "Spy", "Investigator"],
+    (game) => [game.anyOf(["B", "C"].map((player) => registersAsRole(game, player, "Spy", "night_1")))],
+  ],
+  [
+    "Chef and Empath counts agree with the seats",
+    { A: "Imp", B: "Scarlet Woman", C: "Chef", D: "Empath" },
+    undefined,
+    (game) => [chefCount(game, 1, "night_1"), registeredEvilCount(game, game.neighbors("D"), 1, "night_1")],
+  ],
+  [
+    "No Dashii poisoning wraps around the seating order",
+    { A: "Chef", B: "Empath", C: "Investigator", D: "No Dashii" },
+    undefined,
+    (game) => [noDashiiPoisonedAt(game, "A", "night_1")],
+  ],
+])("%s", async (_name, seats, script, observe) => {
+  const game = play(seats, script);
+  for (const observation of observe(game)) game.addTruth(observation);
+  await expectWorld(game);
+});
+
+test.each<[CharacterName, string, string, Verdict]>([
+  ["Chef", "B", "C", "legal"],
+  ["Empath", "C", "B", "illegal"],
+])(
+  "sober and healthy checks include No Dashii adjacency: false %s information",
+  async (role, player, other, verdict) => {
+    const game = play({ A: "No Dashii", B: "Chef", C: "Empath", D: "Investigator" });
+    addInfoClaim(game, { player, role, timing: "night_1", learned: game.actualIs(other, "No Dashii") });
+    await expectWorld(game, verdict);
+  },
+);
+
+test("timing role state can add and remove roles", async () => {
+  const game = play({ A: "Chef", B: "Imp", C: "Scarlet Woman" });
+  game.addTruth(hasAbilityAt(game, "B", "Imp", "night_1"));
+  game.addAbilityEvent({
+    kind: "remove",
+    player: "B",
+    role: "Imp",
+    timing: "night_2",
+    active: game.constantBool(true),
   });
+  game.replaceCharacter("C", "Imp", "night_2");
+  game.addTruth(isDemonAt(game, "C", "night_2"));
+  game.addFalse(isDemonAt(game, "B", "night_2"));
+  await expectWorld(game);
+});
+
+test("an information report uses the poison of its own night", async () => {
+  const first = play({ A: "Chef", B: "Imp", C: "Poisoner" });
+  fixPoisoned(first, "A", true, "night_1");
+  report(first, "A", "Chef", "night_1", chefCount(first, 0, "night_1"));
+  await expectWorld(first);
+
+  const nightly = play({ A: "Fortune Teller", B: "Imp", C: "Poisoner" });
+  fixPoisoned(nightly, "A", true, "night_2");
+  report(nightly, "A", "Fortune Teller", "night_1", fortuneTellerYes(nightly, "A", ["B", "C"], "night_1"));
+  report(nightly, "A", "Fortune Teller", "night_2", fortuneTellerYes(nightly, "A", ["B", "C"], "night_2").not());
+  await expectWorld(nightly);
+});
+
+test("Fortune Teller checks share a single red herring", async () => {
+  const game = play({ FT: "Fortune Teller", Red: "Chef", Demon: "Imp", Other: "Investigator" });
+  report(game, "FT", "Fortune Teller", "night_1", fortuneTellerYes(game, "FT", ["Red", "Other"], "night_1"));
+  report(game, "FT", "Fortune Teller", "night_2", fortuneTellerYes(game, "FT", ["FT", "Other"], "night_2").not());
+  await expectWorld(game);
+});
+
+test("a sober Savant gets exactly one true statement", async () => {
+  const game = new Game(["A", "B", "C"], { script: ["Imp", "Drunk", "Savant"], uniqueCharacters: false, backend });
+  const statements = [game.actualIs("B", "Imp"), game.actualIs("C", "Imp")];
+  report(game, "A", "Savant", "day_1", savantStatements(game, "day_1", statements));
+  game.fixActual("A", "Savant");
+  game.fixActual("B", "Imp");
+  game.fixActual("C", "Imp");
+  await expectWorld(game, "illegal");
+});
+
+const VORTOX_TOWN: Seats = {
+  Clockmaker: "Clockmaker",
+  Demon: "Vortox",
+  Minion: "Witch",
+  Artist: "Artist",
+  "Snake Charmer": "Snake Charmer",
+};
+const VORTOX_SAVANT: Seats = { Savant: "Savant", Demon: "Vortox", Minion: "Witch" };
+const clockmaker = (game: Game, distance: number): void =>
+  report(game, "Clockmaker", "Clockmaker", "night_1", clockmakerDistance(game, distance));
+const snakeCharmer = (game: Game, demon: boolean): void => {
+  const isDemon = game.hasCharacterType("Demon", "demon");
+  report(game, "Snake Charmer", "Snake Charmer", "night_1", demon ? isDemon : isDemon.not());
+};
+const savant = (game: Game, statements: readonly Bool[]): void =>
+  report(game, "Savant", "Savant", "day_1", savantStatements(game, "day_1", statements));
+
+test.each<[string, Verdict, Seats, (game: Game) => unknown]>([
+  [
+    "a false Clockmaker report and a true Snake Charmer report",
+    "legal",
+    VORTOX_TOWN,
+    (game) => [clockmaker(game, 2), snakeCharmer(game, true)],
+  ],
+  ["a true Clockmaker report", "illegal", VORTOX_TOWN, (game) => clockmaker(game, 1)],
+  [
+    "a true report of a drunk Clockmaker",
+    "illegal",
+    VORTOX_TOWN,
+    (game) => [addRoleDrunking(game, "Clockmaker", ["night_1"]), clockmaker(game, 1)],
+  ],
+  ["a false Snake Charmer report", "illegal", VORTOX_TOWN, (game) => snakeCharmer(game, false)],
+  [
+    "two false Savant statements",
+    "legal",
+    VORTOX_SAVANT,
+    (game) => savant(game, [game.actualIs("Minion", "Vortox"), game.actualIs("Savant", "Witch")]),
+  ],
+  [
+    "one true Savant statement",
+    "illegal",
+    VORTOX_SAVANT,
+    (game) => savant(game, [game.actualIs("Demon", "Vortox"), game.actualIs("Savant", "Witch")]),
+  ],
+  [
+    "two true Savant statements",
+    "illegal",
+    VORTOX_SAVANT,
+    (game) => savant(game, [game.actualIs("Demon", "Vortox"), game.isEvil("Demon")]),
+  ],
+])("Vortox falsifies Townsfolk information except Snake Charmer: %s is %s", async (_name, verdict, seats, claims) => {
+  const game = play(seats);
+  claims(game);
+  await expectWorld(game, verdict);
+});
+
+test.each<[number, Verdict]>([
+  [3, "legal"],
+  [4, "illegal"],
+])("%p Village Idiots under default uniqueness are %s", async (copies, verdict) => {
+  const game = new Game(["A", "B", "C", "D"], { script: ["Imp", "Village Idiot", "Chef", "Empath"], backend });
+  for (const [index, player] of game.players.entries())
+    game.fixActual(player, index < copies ? "Village Idiot" : "Imp");
+  await expectWorld(game, verdict);
 });

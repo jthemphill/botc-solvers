@@ -1,45 +1,51 @@
 import { beforeAll, expect, test } from "bun:test";
-import { BOTCModel, night } from "./model";
-import { roleByName } from "./roleRegistry";
-import { KissatBackend } from "./sat";
+import { hasAbilityAt, preventWakeAt, wakePreventedAt } from "./abilities";
+import { Game, night } from "./game";
+import { addDrunkSource, soberAndHealthy, soberAndHealthyBeforeOwn } from "./health";
+import { loadKissat, type SatBackend } from "./sat";
 
-let backend: KissatBackend;
+let backend: SatBackend;
 beforeAll(async () => {
-  backend = await KissatBackend.create();
+  backend = await loadKissat();
 });
 
-test("health dependencies constrain abilities introduced during finalization", async () => {
-  for (const declareAbilityFirst of [false, true]) {
-    for (const healthy of [false, true]) {
-      const game = new BOTCModel(["A", "B"], { characters: ["Chef", "No Dashii"].map(roleByName), backend });
-      game.fixActual("A", "Chef");
-      game.fixActual("B", "No Dashii");
-      if (declareAbilityFirst) game.hasAbilityAt("B", "No Dashii", night(2));
-      const query = game.soberAndHealthyBeforeOwnPoisoning("A", night(2), []);
-      game.addTruth(healthy ? query : query.not());
-      expect((await game.solve()).status).toBe(healthy ? "unsat" : "sat");
-      expect(game.finalize()).toBe(game.finalize());
-    }
-  }
-});
+test.each([
+  [false, false],
+  [false, true],
+  [true, false],
+  [true, true],
+])(
+  "health dependencies constrain abilities introduced during finalization (ability first: %p, healthy: %p)",
+  async (declareAbilityFirst, healthy) => {
+    const game = new Game(["A", "B"], { script: ["Chef", "No Dashii"], backend });
+    game.fixActual("A", "Chef");
+    game.fixActual("B", "No Dashii");
+    if (declareAbilityFirst) hasAbilityAt(game, "B", "No Dashii", night(2));
+    const query = soberAndHealthyBeforeOwn(game, "A", night(2), { kind: "poison", sources: [] });
+    game.addTruth(healthy ? query : query.not());
+    expect((await game.solve()).status).toBe(healthy ? "unsat" : "sat");
+    expect(game.finalize()).toBe(game.finalize());
+  },
+);
 
-test("source registration order does not change health or wake queries", async () => {
-  for (const sourcesFirst of [false, true]) {
-    const game = new BOTCModel(["A"], { characters: [roleByName("Chef")], backend });
+test.each([false, true])(
+  "source registration order does not change health or wake queries (sources first: %p)",
+  async (sourcesFirst) => {
+    const game = new Game(["A"], { script: ["Chef"], backend });
     const own = game.constantBool(true);
-    const addSources = () => {
-      game.addTimedDrunkSource("A", [night(2)], own);
-      game.preventWakeAt("A", night(2), own);
+    const addSources = (): void => {
+      addDrunkSource(game, "A", [night(2)], own);
+      preventWakeAt(game, "A", night(2), own);
     };
     if (sourcesFirst) addSources();
-    const beforeOwn = game.soberAndHealthyBeforeOwnDrunking("A", night(2), [own]);
-    const afterOwn = game.soberAndHealthy("A", night(2));
-    const prevented = game.wakePreventedAt("A", night(2));
+    const beforeOwn = soberAndHealthyBeforeOwn(game, "A", night(2), { kind: "drunk", sources: [own] });
+    const afterOwn = soberAndHealthy(game, "A", night(2));
+    const prevented = wakePreventedAt(game, "A", night(2));
     if (!sourcesFirst) addSources();
     game.addTruth(beforeOwn);
     game.addFalse(afterOwn);
     game.addTruth(prevented);
     expect((await game.solve()).status).toBe("sat");
-    expect(() => game.preventWakeAt("A", night(3), own)).toThrow("finalized");
-  }
-});
+    expect(() => preventWakeAt(game, "A", night(3), own)).toThrow("finalized");
+  },
+);
