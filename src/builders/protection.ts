@@ -6,7 +6,7 @@ import { healthTimingForDayAbility, type Timing } from "../model/timing";
 import type { BuildDoc } from "./doc";
 
 /** Is true when the player has the ability and is sober and healthy. A day ability uses the health of its night. */
-function healthyHolder(game: Game, player: string, role: CharacterName, timing: Timing): Bool {
+export function healthyHolder(game: Game, player: string, role: CharacterName, timing: Timing): Bool {
   if (!game.has(role)) return game.constantBool(false);
   return game.allOf([
     hasAbilityAt(game, player, role, timing),
