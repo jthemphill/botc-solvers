@@ -27,7 +27,8 @@ export type ClaimOf<T extends ClaimType> = Extract<Claim, { readonly type: T }>;
 export type Rule<T extends ClaimType> = (game: Game, claim: ClaimOf<T>, ctx: ClaimContext) => void;
 /** One optional rule for each claim type. */
 export type Rules = { readonly [T in ClaimType]?: Rule<T> };
-export type Report = Omit<InfoClaim, "player" | "role">;
+/** A report of the claimant. The default character is the claimed character. */
+export type Report = Omit<InfoClaim, "player" | "role"> & { readonly role?: CharacterName };
 
 /** These characters get their information on the first night. */
 const FIRST_NIGHT_REPORTS: ReadonlySet<CharacterName> = new Set([
@@ -92,7 +93,7 @@ export function working(game: Game, claim: Claim, timing: Timing, healthTiming =
 }
 
 export function report(game: Game, claim: Claim, ctx: ClaimContext, info: Report): void {
-  if (!ctx.ignoreReports) addInfoClaim(game, { player: claim.name, role: claimRole(claim.type), ...info });
+  if (!ctx.ignoreReports) addInfoClaim(game, { ...info, player: claim.name, role: info.role ?? claimRole(claim.type) });
 }
 
 /** The claimant uses the ability one time. */

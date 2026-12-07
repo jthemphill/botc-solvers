@@ -1,5 +1,6 @@
 import { type Bool, Formula } from "./formula";
 import { CHARACTERS, alignmentOf, type Alignment, type CharacterName, type CharacterType } from "./characters";
+import { addMapValue } from "./keys";
 import { isTiming, timingOrder, type Timing } from "./timing";
 import type { SatBackend, SatProblem } from "./sat";
 import { enumerateWorlds, type SolveReport } from "./solve";
@@ -17,6 +18,23 @@ type Key = readonly string[];
 
 /** A change of character that occurs while `active` is true. */
 export type ActiveChange = CharacterChange & { readonly active: Bool };
+
+type ChangeGroup = { readonly timing: Timing; readonly changes: readonly ActiveChange[] };
+
+/** Returns the groups of each player. Each group holds the changes of one phase boundary, in time order. */
+function groupChanges(changes: readonly ActiveChange[]): Map<string, ChangeGroup[]> {
+  const byPlayer = new Map<string, Map<Timing, ActiveChange[]>>();
+  for (const change of changes) {
+    const groups = byPlayer.get(change.player) ?? new Map<Timing, ActiveChange[]>();
+    byPlayer.set(change.player, groups);
+    addMapValue(groups, change.timing, change);
+  }
+  const groupsOf = (groups: Map<Timing, ActiveChange[]>): ChangeGroup[] =>
+    [...groups]
+      .map(([timing, grouped]) => ({ timing, changes: grouped }))
+      .toSorted((left, right) => timingOrder(left.timing) - timingOrder(right.timing));
+  return new Map([...byPlayer].map(([player, groups]) => [player, groupsOf(groups)]));
+}
 
 /**
  * One selection from a list of candidates.
@@ -56,6 +74,7 @@ export class Game extends Formula {
   readonly uniqueCharacters: boolean;
   readonly apparentRoles = new Map<string, CharacterName>();
   readonly changes: ActiveChange[] = [];
+  private groups?: { readonly count: number; readonly byPlayer: Map<string, ChangeGroup[]> };
   readonly choiceActions: ChoiceAction[] = [];
   readonly abilityEvents: AbilityEvent[] = [];
   /** The times at which a rule read the poison or drunkenness of a player. */
@@ -302,15 +321,11 @@ export class Game extends Formula {
   }
 
   /** Returns the changes of one player. Each group holds the changes of one phase boundary, in time order. */
-  private changeGroups(player: string): { timing: Timing; changes: ActiveChange[] }[] {
-    const groups = new Map<Timing, ActiveChange[]>();
-    for (const change of this.changes) {
-      if (change.player !== player) continue;
-      groups.set(change.timing, [...(groups.get(change.timing) ?? []), change]);
-    }
-    return [...groups]
-      .map(([timing, changes]) => ({ timing, changes }))
-      .toSorted((left, right) => timingOrder(left.timing) - timingOrder(right.timing));
+  private changeGroups(player: string): readonly ChangeGroup[] {
+    // A new change makes the stored groups incorrect.
+    if (this.groups?.count !== this.changes.length)
+      this.groups = { count: this.changes.length, byPlayer: groupChanges(this.changes) };
+    return this.groups.byPlayer.get(player) ?? [];
   }
 
   /** Makes a full snapshot for each phase boundary in use. One boundary gives a player at most one character. */

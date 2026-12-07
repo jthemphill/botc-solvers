@@ -147,7 +147,3 @@ export function alignmentOf(role: CharacterName): Alignment {
   const { type } = CHARACTERS[role];
   return type === "minion" || type === "demon" ? "evil" : "good";
 }
-
-export function rolesOfType(script: readonly CharacterName[], type: CharacterType): CharacterName[] {
-  return script.filter((role) => CHARACTERS[role].type === type);
-}

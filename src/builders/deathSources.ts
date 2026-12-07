@@ -8,7 +8,7 @@ import { nightActionOrder } from "../model/nightOrder";
 import { followingNight } from "../model/timing";
 import { type Bool, type Game, type Timing } from "../model/game";
 import { isTimelineDeathEvent, type PuzzleDoc } from "../schema/puzzleDoc";
-import { compile, type CompileCtx } from "../dsl/compile";
+import { compile } from "../dsl/compile";
 import { type BuildDoc, type GodfatherContext, type PukkaContext, type ShabalothContext } from "./doc";
 import { deathProtectionAt } from "./protection";
 import { constrainDemonKillVictim, demonKillDeathSources } from "./demonKill";
@@ -17,7 +17,6 @@ export function nightDeathSources(
   game: Game,
   doc: BuildDoc,
   event: NonNullable<PuzzleDoc["timeline"]>[number],
-  ctx: CompileCtx,
   poCharged: Bool,
   pukkaContext: PukkaContext,
   godfatherContext: GodfatherContext,
@@ -45,7 +44,7 @@ export function nightDeathSources(
     ...atNightResolutionOrder(assassinDeathSources(game, doc, timing, goon), nightActionOrder("Assassin")),
     ...atNightResolutionOrder(godfatherDeathSources(timing, godfatherContext), nightActionOrder("Godfather")),
     ...atNightResolutionOrder(grandmotherDeathSources(game, doc, event), nightActionOrder("Godfather") + 1),
-    ...atNightResolutionOrder(gossipDeathSources(game, doc, event, ctx), nightActionOrder("Gossip")),
+    ...atNightResolutionOrder(gossipDeathSources(game, doc, event), nightActionOrder("Gossip")),
     ...atNightResolutionOrder(tinkerDeathSources(game, doc, timing), nightActionOrder("Tinker")),
     ...atNightResolutionOrder(moonchildDeathSources(game, doc, timing), nightActionOrder("Moonchild")),
     ...atNightResolutionOrder(acrobatDeathSources(game, doc, timing), nightActionOrder("Gossip") + 1),
@@ -260,7 +259,6 @@ export function gossipDeathSources(
   game: Game,
   doc: BuildDoc,
   event: NonNullable<PuzzleDoc["timeline"]>[number],
-  ctx: CompileCtx,
 ): readonly NightDeathSource[] {
   const timing = event.timing;
   return doc.claims.flatMap((claim) => {
@@ -268,7 +266,7 @@ export function gossipDeathSources(
     return (claim.statements ?? []).flatMap((statement, index): NightDeathSource[] => {
       const statementTiming = statement.timing;
       if (statementTiming === undefined || followingNight(statementTiming) !== event.timing) return [];
-      const learned = compile(statement.expression, game, { ...ctx, timing: statementTiming });
+      const learned = compile(statement.expression, game, statementTiming);
       return [
         {
           id: `${event.timing}_${slug(claim.name)}_gossip_${index + 1}`,

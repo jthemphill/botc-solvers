@@ -44,7 +44,7 @@ export function applyClaim(game: Game, claim: Claim, ctx: ClaimContext): void {
   for (const info of claim.info ?? []) {
     const expression = info.expression?.trim() ?? "";
     if (expression === "") continue;
-    const learned = compile(expression, game, { players: game.players, script: game.script });
-    report(game, claim, ctx, { timing: timingOf(claim, 0, info.timing), learned });
+    const learned = compile(expression, game);
+    report(game, claim, ctx, { timing: timingOf(claim, 0, info.timing), learned, role: info.role });
   }
 }

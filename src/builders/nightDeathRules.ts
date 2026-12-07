@@ -5,7 +5,6 @@ import { addMapValue } from "../model/keys";
 import { type GoonRule } from "./goon";
 import { type Bool, type Game, type Timing } from "../model/game";
 import { type TimelineEventDoc } from "../schema/puzzleDoc";
-import { type CompileCtx } from "../dsl/compile";
 import type { LifeOption } from "./claimContext";
 import {
   type BuildDoc,
@@ -29,7 +28,6 @@ import { demonKillProtectionAt, exorcistDemonKillBlockers } from "./demonKill";
 export function applyNightDeathSourceConstraints(
   game: Game,
   doc: BuildDoc,
-  ctx: CompileCtx,
   pukkaContext: PukkaContext,
   godfatherContext: GodfatherContext,
   goon: GoonRule,
@@ -46,7 +44,6 @@ export function applyNightDeathSourceConstraints(
       game,
       doc,
       event,
-      ctx,
       po.chargedAt(timing),
       pukkaContext,
       godfatherContext,

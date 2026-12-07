@@ -74,9 +74,6 @@ export function loadKissat(): Promise<SatBackend> {
   return kissat;
 }
 
-export type KissatBackend = SatBackend;
-export const KissatBackend = { create: loadKissat };
-
 /** Make sure that each clause in the supplied problem is true in the SAT witness. */
 export function validateSatWitness(problem: SatProblem, model: ReadonlySet<number>): void {
   for (const variable of model)

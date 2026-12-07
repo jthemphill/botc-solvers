@@ -322,12 +322,11 @@ export const REPORT_RULES: Rules = {
   Savant(game, claim, ctx) {
     if (claim.statements.length === 0) return;
     const timing = timingOf(claim);
-    const compileCtx = { players: game.players, script: game.script };
     const learned = game.allOf(
       claim.statements.map(({ options }) =>
         savantStatement(
           game,
-          options.map((source) => compile(source, game, compileCtx)),
+          options.map((source) => compile(source, game)),
           timing,
         ),
       ),

@@ -42,9 +42,7 @@ test("a changed-role report constrains a legal transition without starting-role 
   const game = build({ ...doc, claims: [...doc.claims, { name: "A", type: "Artist", roleTiming: "day_2" }] });
   game.addTruth(game.characterAt("A", "Artist", "day_2"));
   game.addFalse(game.characterAt("A", "Slayer", "day_2"));
-  game.addTruth(
-    compile("A.role == Artist && A.type == Townsfolk", game, { ...doc, nameRoot: "changed", timing: "day_2" }),
-  );
+  game.addTruth(compile("A.role == Artist && A.type == Townsfolk", game, "day_2"));
   const worlds = await game.solveAll({ limit: 1 });
   expect(worlds).toHaveLength(1);
   const changes = worlds[0]!.trace.transitions;

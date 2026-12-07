@@ -10,7 +10,7 @@ import { type Game } from "../model/game";
 import { type SatBackend } from "../model/sat";
 import { buildPuzzleModel, type PuzzleSpec } from "../model/setup";
 import { type PuzzleDoc } from "../schema/puzzleDoc";
-import { compile, type CompileCtx } from "../dsl/compile";
+import { compile } from "../dsl/compile";
 import { applyClaim } from "./claims";
 import { type BuildDoc, emptyNightDeathTimingContext, emptyPukkaContext } from "./doc";
 import {
@@ -44,9 +44,8 @@ import {
   applyCharacterActions,
   applyEvilTwinKnowledgeClaims,
   applyGoonClaimConvention,
-  applyPreNightDeathSnakeCharmerChecks,
+  applySnakeCharmerChecksBeforeDeaths,
   applyWidowCallClaims,
-  removePreNightDeathSnakeCharmerChecks,
 } from "./claimRules";
 import { applyResurrectionConstraints, applyRiotTransformations, applyTimelineConstraints } from "./timelineRules";
 import { applyFinalDemonPathConstraint } from "./demonPath";
@@ -62,12 +61,11 @@ export function buildFromDoc(input: PuzzleDoc, backend: SatBackend): Game {
     setup: doc.setup === "none" || doc.setup === "atheist" ? false : "standard",
   };
   const game = buildPuzzleModel(spec, backend);
-  const ctx = { players: doc.players, script: doc.script };
   applyLleechHostChoice(game, doc);
-  applyGlobalConstraints(game, doc, ctx);
-  applyAtheistRule(game, doc);
-  if (doc.setup === "atheist") applyAtheistSetup(game, doc);
-  const characterActions = applyCharacterActions(game, doc);
+  applyGlobalConstraints(game, doc);
+  applyAtheistRule(game);
+  if (doc.setup === "atheist") applyAtheistSetup(game);
+  const madness = applyCharacterActions(game, doc);
   applyBarberSwaps(game, doc);
   applyTimelineConstraints(game, doc);
   if (doc.setup !== "atheist") applyMinstrelSources(game, doc);
@@ -85,7 +83,6 @@ export function buildFromDoc(input: PuzzleDoc, backend: SatBackend): Game {
     nightDeathTiming = applyNightDeathSourceConstraints(
       game,
       doc,
-      ctx,
       pukkaContext,
       godfatherContext,
       goon,
@@ -94,10 +91,7 @@ export function buildFromDoc(input: PuzzleDoc, backend: SatBackend): Game {
     applyResurrectionConstraints(game, doc, nightDeathTiming);
   }
   applyFinalDemonPathConstraint(game, doc);
-  const preNightDeathSnakeCharmerChecks = applyPreNightDeathSnakeCharmerChecks(game, doc);
-  const claims = doc.claims.map((claim, index) =>
-    removePreNightDeathSnakeCharmerChecks(claim, index, preNightDeathSnakeCharmerChecks),
-  );
+  const claims = applySnakeCharmerChecksBeforeDeaths(game, doc);
   if (doc.setup !== "atheist") {
     applyPuzzlemasterSources(game, doc);
     applySweetheartSources(game, doc);
@@ -116,7 +110,7 @@ export function buildFromDoc(input: PuzzleDoc, backend: SatBackend): Game {
   if (doc.setup !== "atheist") {
     applyPhilosopherDrunking(game, doc);
     applyNightwatchmanActions(game, doc);
-    applyChangedRoleClaimExplanations(game, doc, characterActions);
+    applyChangedRoleClaimExplanations(game, doc, madness);
     applyGoonClaimConvention(game, doc);
     applyXaanActivity(game, doc, nightDeathTiming);
     applyVigormortisPoisonSources(game, doc, nightDeathTiming);
@@ -144,10 +138,10 @@ export function buildFromDoc(input: PuzzleDoc, backend: SatBackend): Game {
   return game;
 }
 
-export function applyGlobalConstraints(game: Game, doc: BuildDoc, ctx: CompileCtx): void {
+function applyGlobalConstraints(game: Game, doc: BuildDoc): void {
   for (const constraint of doc.constraints ?? []) {
     const expression = constraint.expression.trim();
     if (expression === "") continue;
-    game.addTruth(compile(expression, game, ctx));
+    game.addTruth(compile(expression, game));
   }
 }
