@@ -2,7 +2,7 @@ import { CHARACTERS, alignmentOf, type Alignment, type CharacterName } from "./c
 import type { Bool, Game } from "./game";
 import { previousDayForNight, timingOrder, type Timing } from "./timing";
 import { hasAbilityAt } from "./abilities";
-import { isDroisonedAt, noDashiiPoisonedAt, roleSoberAndHealthyAt, soberAndHealthy } from "./health";
+import { drunkCharacters, isDroisonedAt, noDashiiPoisonedAt, roleSoberAndHealthyAt, soberAndHealthy } from "./health";
 
 export type RoleClaim = {
   readonly player: string;
@@ -33,11 +33,6 @@ export function addRoleClaim(game: Game, claim: RoleClaim): void {
   // A player that sees a Townsfolk token of a character out of play does not have that character.
   for (const hidden of [...drunkCharacters(game), "Marionette"] as const)
     game.addImplication(game.actualIs(claim.player, hidden), game.roleInPlay(claimed).not());
-}
-
-/** The Hermit has the Drunk ability while the script has the Drunk. */
-function drunkCharacters(game: Game): CharacterName[] {
-  return game.has("Drunk") ? ["Drunk", "Hermit"] : [];
 }
 
 /** Returns the characters that a player with this claim can have at the start. */

@@ -65,7 +65,7 @@ export function globalDrunk(game: Game, player: string): Bool {
 }
 
 /** The Drunk has no ability. The Hermit has the Drunk ability while the script has the Drunk. */
-function drunkCharacters(game: Game): CharacterName[] {
+export function drunkCharacters(game: Game): CharacterName[] {
   return game.has("Drunk") ? ["Drunk", "Hermit"] : [];
 }
 

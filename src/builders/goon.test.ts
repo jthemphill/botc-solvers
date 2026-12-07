@@ -1,14 +1,14 @@
 import { drunk } from "../model/health";
 import { beforeAll, expect, test } from "bun:test";
 import { buildFromDoc } from "./buildFromDoc";
-import { KissatBackend } from "../model/sat";
+import { loadKissat, type SatBackend } from "../model/sat";
 import { validatePuzzleDoc } from "../schema/validate";
 import { nightActionOrder } from "../model/nightOrder";
 import { CHARACTERS, CHARACTER_NAMES } from "../model/characters";
 
-let backend: KissatBackend;
+let backend: SatBackend;
 beforeAll(async () => {
-  backend = await KissatBackend.create();
+  backend = await loadKissat();
 });
 
 // Each night, the first player to choose the Goon with their ability is drunk until dusk.

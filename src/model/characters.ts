@@ -151,7 +151,3 @@ export function alignmentOf(role: CharacterName): Alignment {
 export function rolesOfType(script: readonly CharacterName[], type: CharacterType): CharacterName[] {
   return script.filter((role) => CHARACTERS[role].type === type);
 }
-
-export function rolesAligned(script: readonly CharacterName[], alignment: Alignment): CharacterName[] {
-  return script.filter((role) => alignmentOf(role) === alignment);
-}

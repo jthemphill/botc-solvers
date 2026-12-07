@@ -11,7 +11,7 @@ beforeAll(async () => {
 const gameWith = (solver: SatBackend): Game => new Game(["A"], { script: ["Chef", "Artist"], backend: solver });
 
 test("unknown is not reported as unsatisfiable", async () => {
-  const game = gameWith({ solve: async () => ({ status: "unknown", sat: undefined, reason: "interrupted" }) });
+  const game = gameWith({ solve: async () => ({ status: "unknown", reason: "interrupted" }) });
   expect(await game.solve()).toMatchObject({ status: "unknown", complete: false, reason: "interrupted", worlds: [] });
   const failure: unknown = await game.solveAll().catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(Error);

@@ -5,7 +5,7 @@ export type SimplifiedProblem = {
   /** The projection literals in the simplified problem. Fixed literals are absent. */
   readonly projection: readonly Literal[];
   /** Give the true variables of the initial problem for a model of the simplified problem. */
-  expand(model: ReadonlySet<number>): ReadonlySet<number>;
+  readonly expand: (model: ReadonlySet<number>) => ReadonlySet<number>;
 };
 
 /** Each variable has a literal that replaces it. A root variable replaces itself. */

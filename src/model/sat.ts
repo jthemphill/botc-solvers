@@ -7,9 +7,9 @@ export type SatProblem = {
 };
 
 export type SatResult =
-  | { readonly status: "sat"; readonly sat: true; readonly model: ReadonlySet<number> }
-  | { readonly status: "unsat"; readonly sat: false }
-  | { readonly status: "unknown"; readonly sat: undefined; readonly reason: string };
+  | { readonly status: "sat"; readonly model: ReadonlySet<number> }
+  | { readonly status: "unsat" }
+  | { readonly status: "unknown"; readonly reason: string };
 
 export type SatBackend = {
   solve(problem: SatProblem): Promise<SatResult>;
@@ -38,13 +38,12 @@ function solveWith(kissat: Kissat, problem: SatProblem): SatResult {
       kissat._kissat_add(solver, 0);
     }
     const result = kissat._kissat_solve(solver);
-    if (result === UNSATISFIABLE) return { status: "unsat", sat: false };
-    if (result !== SATISFIABLE)
-      return { status: "unknown", sat: undefined, reason: "Kissat did not complete the search." };
+    if (result === UNSATISFIABLE) return { status: "unsat" };
+    if (result !== SATISFIABLE) return { status: "unknown", reason: "Kissat did not complete the search." };
     const model = new Set<number>();
     for (let variable = 1; variable <= problem.variableCount; variable += 1)
       if (kissat._kissat_value(solver, variable) > 0) model.add(variable);
-    return { status: "sat", sat: true, model };
+    return { status: "sat", model };
   } finally {
     kissat._kissat_release(solver);
   }

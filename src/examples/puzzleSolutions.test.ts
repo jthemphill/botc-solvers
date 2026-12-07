@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildFromDoc } from "../builders/buildFromDoc";
 import type { Timing, World } from "../model/game";
-import { KissatBackend, type SatBackend } from "../model/sat";
+import { loadKissat, type SatBackend } from "../model/sat";
 import { validatePuzzleDoc } from "../schema/validate";
 import { PUZZLE_EXAMPLES } from "./puzzleCatalog";
 
@@ -49,7 +49,7 @@ describe("JSON puzzle solutions", () => {
   let backend: SatBackend;
 
   beforeAll(async () => {
-    backend = await KissatBackend.create();
+    backend = await loadKissat();
   });
 
   test("every catalog JSON puzzle has solution coverage", () => {

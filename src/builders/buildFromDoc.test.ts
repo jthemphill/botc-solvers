@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { CharacterName } from "../model/characters";
 import type { Game } from "../model/game";
 import { setPossibleActualRoles } from "../model/info";
-import { KissatBackend, type SatBackend } from "../model/sat";
+import { loadKissat, type SatBackend } from "../model/sat";
 import type { PuzzleDoc } from "../schema/puzzleDoc";
 import { validatePuzzleDoc } from "../schema/validate";
 import { buildFromDoc as buildPuzzleFromDoc } from "./buildFromDoc";
@@ -57,7 +57,7 @@ function buildFromDoc(doc: TestPuzzleDoc, backend: SatBackend): Game {
 describe("buildFromDoc", () => {
   let backend: SatBackend;
   beforeAll(async () => {
-    backend = await KissatBackend.create();
+    backend = await loadKissat();
   });
   test("puzzle-01-sober-savant.json solves to 1 world", async () => {
     const doc = loadDoc("puzzle-01-sober-savant.json");
