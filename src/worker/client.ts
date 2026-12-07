@@ -1,12 +1,12 @@
 import type { PuzzleDoc } from "../schema/puzzleDoc";
 import type { Solved, SolveRequest, SolveResponse } from "./protocol";
 
-export interface SolverWorker {
+export type SolverWorker = {
   onmessage: ((event: MessageEvent<SolveResponse>) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
   postMessage(request: SolveRequest): void;
   terminate(): void;
-}
+};
 
 /**
  * The WASM solver uses one synchronous call in the worker.

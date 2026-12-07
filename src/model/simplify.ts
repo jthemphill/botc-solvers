@@ -1,11 +1,86 @@
 import type { Clause, Literal, SatProblem } from "./sat";
 
-export interface SimplifiedProblem {
+export type SimplifiedProblem = {
   readonly problem: SatProblem;
   /** The projection literals in the simplified problem. Fixed literals are absent. */
   readonly projection: readonly Literal[];
   /** Give the true variables of the initial problem for a model of the simplified problem. */
   expand(model: ReadonlySet<number>): ReadonlySet<number>;
+};
+
+/** Each variable has a literal that replaces it. A root variable replaces itself. */
+class Replacements {
+  /** The constant true. It has the largest number. Thus it is always a root. */
+  readonly constant: number;
+  consistent = true;
+  /** The number of replacements. */
+  replaced = 0;
+  private readonly replacement: Int32Array;
+  /** The binary clauses. Each binary clause stays true after a replacement. */
+  private readonly binary = new Set<number>();
+
+  constructor(variableCount: number) {
+    this.constant = variableCount + 1;
+    this.replacement = Int32Array.from({ length: variableCount + 2 }, (_, variable) => variable);
+  }
+
+  find(literal: Literal): Literal {
+    let root = literal;
+    for (let next = this.next(root); next !== root; next = this.next(root)) root = next;
+    if (root !== literal) this.replacement[Math.abs(literal)] = Math.sign(literal) * root;
+    return root;
+  }
+
+  equate(left: Literal, right: Literal): void {
+    const [a, b] = [this.find(left), this.find(right)];
+    if (a === -b) this.consistent = false;
+    if (Math.abs(a) === Math.abs(b)) return;
+    const [from, to] = Math.abs(a) < Math.abs(b) ? [a, b] : [b, a];
+    this.replacement[Math.abs(from)] = Math.sign(from) * to;
+    this.replaced += 1;
+  }
+
+  /** Two binary clauses (a, -b) and (-a, b) make a equal to b. */
+  isEquivalence(a: Literal, b: Literal): boolean {
+    if (this.binary.has(this.key(-a, -b))) return true;
+    this.binary.add(this.key(a, b));
+    return false;
+  }
+
+  private next(literal: Literal): Literal {
+    return Math.sign(literal) * (this.replacement[Math.abs(literal)] ?? Math.abs(literal));
+  }
+
+  private key(a: Literal, b: Literal): number {
+    const base = 2 * this.constant + 1;
+    return (Math.min(a, b) + this.constant) * base + Math.max(a, b) + this.constant;
+  }
+}
+
+/** Returns the clause with each literal replaced. Returns `undefined` for a clause that is always true. */
+function replaceLiterals(clause: Clause, roots: Replacements): Literal[] | undefined {
+  const literals: Literal[] = [];
+  for (const initial of clause) {
+    const literal = roots.find(initial);
+    if (literal === roots.constant || literals.includes(-literal)) return undefined;
+    if (literal !== -roots.constant && !literals.includes(literal)) literals.push(literal);
+  }
+  return literals;
+}
+
+/** Returns the clauses that stay after one pass. A unit clause and an equivalence become replacements. */
+function reduce(clauses: readonly Clause[], roots: Replacements): Clause[] {
+  const kept: Clause[] = [];
+  for (const clause of clauses) {
+    const literals = replaceLiterals(clause, roots);
+    if (literals === undefined) continue;
+    const [first, second] = literals;
+    if (first === undefined) roots.consistent = false;
+    else if (second === undefined) roots.equate(first, roots.constant);
+    else if (literals.length === 2 && roots.isEquivalence(first, second)) roots.equate(first, -second);
+    else kept.push(literals);
+  }
+  return kept;
 }
 
 /**
@@ -14,90 +89,36 @@ export interface SimplifiedProblem {
  */
 export function simplify(problem: SatProblem, projection: readonly number[]): SimplifiedProblem {
   const count = problem.variableCount;
-  const TRUE = count + 1;
-  // Each entry is the literal that replaces the variable. A root variable replaces itself.
-  const replacement = Int32Array.from({ length: count + 2 }, (_, variable) => variable);
-  const find = (literal: Literal): Literal => {
-    let root = literal;
-    while (replacement[Math.abs(root)] !== Math.abs(root)) root = Math.sign(root) * replacement[Math.abs(root)]!;
-    if (root !== literal) replacement[Math.abs(literal)] = Math.sign(literal) * root;
-    return root;
-  };
-  let consistent = true;
-  let changed = true;
-  const equate = (left: Literal, right: Literal): void => {
-    const [a, b] = [find(left), find(right)];
-    if (a === -b) consistent = false;
-    if (Math.abs(a) === Math.abs(b)) return;
-    // The constant has the largest number. Thus it is always the root.
-    const [from, to] = Math.abs(a) < Math.abs(b) ? [a, b] : [b, a];
-    replacement[Math.abs(from)] = Math.sign(from) * to;
-    changed = true;
-  };
-
+  const roots = new Replacements(count);
   let clauses = problem.clauses;
-  const binaryKey = (a: Literal, b: Literal) => (Math.min(a, b) + TRUE) * (2 * TRUE + 1) + Math.max(a, b) + TRUE;
-  // A unit clause is frequently later than the clauses that it simplifies. Find the unit clauses first.
-  for (const clause of clauses) if (clause.length === 1) equate(clause[0]!, TRUE);
-  // Each binary clause stays true after a replacement. Thus this set is correct for all passes.
-  const binary = new Set<number>();
-  for (let first = true; changed && consistent; first = false) {
-    changed = false;
-    const kept: Clause[] = [];
-    for (let index = 0; index < clauses.length; index += 1) {
-      let clause = clauses[index]!;
-      // A clause changes only if one of its variables has a replacement or occurs two times.
-      let changes = clause.length < 2;
-      for (let position = 0; !changes && position < clause.length; position += 1) {
-        const variable = Math.abs(clause[position]!);
-        changes = replacement[variable] !== variable;
-        for (let earlier = 0; first && !changes && earlier < position; earlier += 1)
-          changes = Math.abs(clause[earlier]!) === variable;
-      }
-      if (changes) {
-        const literals: Literal[] = [];
-        let satisfied = false;
-        for (let position = 0; !satisfied && position < clause.length; position += 1) {
-          const literal = find(clause[position]!);
-          if (literal === TRUE || literals.includes(-literal)) satisfied = true;
-          else if (literal !== -TRUE && !literals.includes(literal)) literals.push(literal);
-        }
-        if (satisfied) continue;
-        if (literals.length === 0) consistent = false;
-        if (literals.length === 1) equate(literals[0]!, TRUE);
-        if (literals.length < 2) continue;
-        clause = literals;
-      }
-      if ((changes || first) && clause.length === 2) {
-        if (binary.has(binaryKey(-clause[0]!, -clause[1]!))) {
-          equate(clause[0]!, -clause[1]!);
-          continue;
-        }
-        binary.add(binaryKey(clause[0]!, clause[1]!));
-      }
-      kept.push(clause);
-    }
-    clauses = kept;
+  // A replacement can change a clause that an earlier pass kept. Stop when a pass adds no replacement.
+  for (let before = -1; roots.replaced !== before && roots.consistent;) {
+    before = roots.replaced;
+    clauses = reduce(clauses, roots);
   }
-  if (!consistent) return { problem: { variableCount: 0, clauses: [[]] }, projection: [], expand: () => new Set() };
+  if (!roots.consistent)
+    return { problem: { variableCount: 0, clauses: [[]] }, projection: [], expand: () => new Set() };
 
   // Give consecutive numbers to the remaining variables.
-  const renumbered = new Int32Array(count + 1);
-  let variableCount = 0;
-  const renumber = (literal: Literal): Literal =>
-    Math.sign(literal) * (renumbered[Math.abs(literal)] ||= ++variableCount);
+  const renumbered = new Map<number, number>();
+  const renumber = (literal: Literal): Literal => {
+    const variable = Math.abs(literal);
+    const number = renumbered.get(variable) ?? renumbered.size + 1;
+    renumbered.set(variable, number);
+    return Math.sign(literal) * number;
+  };
   const compact = clauses.map((clause) => clause.map(renumber));
-  const projected = new Set<Literal>();
-  for (const variable of projection) if (Math.abs(find(variable)) !== TRUE) projected.add(renumber(find(variable)));
+  const kept = projection.map((variable) => roots.find(variable)).filter((root) => Math.abs(root) !== roots.constant);
+  const projected = [...new Set(kept.map(renumber))];
   return {
-    problem: { variableCount, clauses: compact },
-    projection: [...projected],
+    problem: { variableCount: renumbered.size, clauses: compact },
+    projection: projected,
     expand(model) {
       const expanded = new Set<number>();
       for (let variable = 1; variable <= count; variable += 1) {
-        const literal = find(variable);
-        const value = Math.abs(literal) === TRUE || model.has(renumbered[Math.abs(literal)]!);
-        if (value === literal > 0) expanded.add(variable);
+        const root = roots.find(variable);
+        const value = Math.abs(root) === roots.constant || model.has(renumbered.get(Math.abs(root)) ?? 0);
+        if (value === root > 0) expanded.add(variable);
       }
       return expanded;
     },

@@ -52,7 +52,11 @@ function activeOf(event: AbilityEvent): Bool {
 }
 
 /** Is true when the actor chose the target at night with the ability of the character. */
-export function playerChosenAt(game: Game, choice: Pick<ChoiceAction, "actor" | "ability" | "timing">, target: string): Bool {
+export function playerChosenAt(
+  game: Game,
+  choice: Pick<ChoiceAction, "actor" | "ability" | "timing">,
+  target: string,
+): Bool {
   const { actor, ability = "", timing } = choice;
   return game.defer(["chosen", actor, ability, target, timing], () =>
     game.anyOf(

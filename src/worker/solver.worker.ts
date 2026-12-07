@@ -1,42 +1,32 @@
 import { buildFromDoc } from "../builders/buildFromDoc";
-import type { World } from "../model/game";
+import { loadKissat } from "../model/sat";
+import type { World } from "../model/world";
 import type { SerializableWorld, SolveRequest, SolveResponse } from "./protocol";
-import { loadKissat } from "./wasmLoader";
 
-function serializeWorld(w: World): SerializableWorld {
+function serializeWorld(world: World): SerializableWorld {
   return {
-    actual: [...w.actual.entries()],
-    trace: w.trace,
-    actions: w.actions,
-    apparent: [...w.apparent.entries()],
-    drunk: [...w.drunk],
+    actual: [...world.actual.entries()],
+    trace: world.trace,
+    actions: world.actions,
+    apparent: [...world.apparent.entries()],
+    drunk: [...world.drunk],
   };
 }
 
-interface WorkerSelf {
-  onmessage: ((ev: MessageEvent<SolveRequest>) => void) | null;
-  postMessage(data: SolveResponse): void;
-}
-
-const worker = globalThis as unknown as WorkerSelf;
-
-worker.onmessage = async (ev: MessageEvent<SolveRequest>) => {
-  const { id, doc, limit } = ev.data;
+async function solve({ id, doc, limit }: SolveRequest): Promise<SolveResponse> {
   try {
     const backend = await loadKissat();
     const started = performance.now();
     const game = buildFromDoc(doc, backend);
     const buildMs = performance.now() - started;
     const { worlds, ...summary } = await game.solve({ limit });
-    const payload: SolveResponse = {
-      type: "solved",
-      id,
-      worlds: worlds.map(serializeWorld),
-      summary: { ...summary, buildMs },
-    };
-    worker.postMessage(payload);
-  } catch (e) {
-    const message = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
-    worker.postMessage({ type: "error", id, message } satisfies SolveResponse);
+    return { type: "solved", id, worlds: worlds.map(serializeWorld), summary: { ...summary, buildMs } };
+  } catch (error) {
+    const message = error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error);
+    return { type: "error", id, message };
   }
-};
+}
+
+addEventListener("message", (event: MessageEvent<SolveRequest>) => {
+  void solve(event.data).then(postMessage);
+});

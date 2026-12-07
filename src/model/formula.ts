@@ -72,7 +72,7 @@ export class Formula {
 
   /** Each occurrence of a literal counts as a separate input. */
   boolSumEquals(values: readonly Bool[], count: number): Bool {
-    const literals = ids(values).sort((left, right) => left - right);
+    const literals = ids(values).toSorted((left, right) => left - right);
     if (count < 0 || count > literals.length) return this.constantBool(false);
     const bounds: Bool[] = [];
     if (count > 0) bounds.push(new Bool(this.atLeast(literals, count)));
@@ -128,7 +128,7 @@ export class Formula {
     const absorbing = identity ? -TRUE : TRUE;
     if (unique.has(absorbing)) return this.constantBool(!identity);
     unique.delete(-absorbing);
-    const literals = [...unique].sort((left, right) => left - right);
+    const literals = [...unique].toSorted((left, right) => left - right);
     if (literals.some((literal) => unique.has(-literal))) return this.constantBool(!identity);
     if (literals.length === 0) return this.constantBool(identity);
     if (literals.length === 1) return new Bool(literals[0] ?? TRUE);

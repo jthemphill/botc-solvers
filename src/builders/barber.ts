@@ -3,7 +3,7 @@ import { choose } from "../model/actions";
 import type { Bool, Game, Timing } from "../model/game";
 import { previousDayForNight } from "../model/timing";
 import { isTimelineDeathEvent, type PuzzleDoc } from "../schema/puzzleDoc";
-import { TimelineFacts } from "./timeline";
+import { type TimelineFacts } from "./timeline";
 
 export function applyBarberSwaps(game: Game, doc: PuzzleDoc, facts: TimelineFacts): void {
   if (!doc.script.includes("Barber") || doc.setup === "atheist") return;

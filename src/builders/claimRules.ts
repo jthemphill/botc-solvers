@@ -7,12 +7,12 @@ import { choose } from "../model/actions";
 import { CHARACTERS, alignmentOf } from "../model/characters";
 import { type Bool, type Game, type Timing } from "../model/game";
 import { type PuzzleDoc } from "../schema/puzzleDoc";
-import { claimRole } from "./claims";
+import { claimRole } from "./claimContext";
 import { type BuildDoc, roleAtBeforeEvent } from "./doc";
 
-export interface CharacterActions {
+export type CharacterActions = {
   readonly madness: ReadonlyMap<string, readonly Bool[]>;
-}
+};
 
 export function applyCharacterActions(game: Game, doc: BuildDoc): CharacterActions {
   const madness = new Map<string, Bool[]>();
@@ -70,7 +70,7 @@ export function applyGoonClaimConvention(game: Game, doc: BuildDoc): void {
     }
     const honest = game.allOf([isGoon, game.isGoodAt(claim.name, lastTiming)]);
     for (const report of claim.alignments ?? []) {
-      const good = game.isGoodAt(claim.name, report.timing as Timing);
+      const good = game.isGoodAt(claim.name, report.timing);
       game.addImplication(honest, report.alignment === "good" ? good : game.not(good));
     }
   }
@@ -78,7 +78,7 @@ export function applyGoonClaimConvention(game: Game, doc: BuildDoc): void {
 
 export function applyChangedRoleClaimExplanations(game: Game, doc: BuildDoc, actions: CharacterActions): void {
   for (const claim of doc.claims) {
-    const claimTiming = claim.roleTiming as Timing | undefined;
+    const claimTiming = claim.roleTiming;
     if (claimTiming === undefined || timingOrder(claimTiming) <= timingOrder("night_1")) continue;
     // A Prodigy claimant does not claim one character.
     if (claim.type === "Prodigy") continue;
@@ -121,7 +121,7 @@ export function applyPreNightDeathSnakeCharmerChecks(game: Game, doc: BuildDoc):
   const handled = new Set<string>();
   const nightDeathEventByTiming = new Map<Timing, NonNullable<PuzzleDoc["timeline"]>[number]>();
   for (const event of doc.timeline ?? []) {
-    if (event.type === "nightDeath") nightDeathEventByTiming.set(event.timing as Timing, event);
+    if (event.type === "nightDeath") nightDeathEventByTiming.set(event.timing, event);
   }
   if (nightDeathEventByTiming.size === 0) return handled;
 
@@ -132,7 +132,7 @@ export function applyPreNightDeathSnakeCharmerChecks(game: Game, doc: BuildDoc):
     if (claim.type !== "Snake Charmer") continue;
     for (const [checkIndex, check] of claim.checks.entries()) {
       if (check.timing === undefined) continue;
-      const timing = check.timing as Timing;
+      const timing = check.timing;
       const event = nightDeathEventByTiming.get(timing);
       if (event === undefined) continue;
 
@@ -224,6 +224,6 @@ export function applyEvilTwinKnowledgeClaims(game: Game, doc: BuildDoc): void {
 
 export function claimantIsGoodWhenClaimed(game: Game, claim: PuzzleDoc["claims"][number]): Bool {
   if (claim.timing === undefined) return game.isGood(claim.name);
-  const timing = claim.timing as Timing;
+  const timing = claim.timing;
   return game.hasAlignmentOverrideAt(claim.name, timing) ? game.isGoodAt(claim.name, timing) : game.isGood(claim.name);
 }

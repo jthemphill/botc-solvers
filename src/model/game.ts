@@ -1,4 +1,4 @@
-import { Bool, Formula } from "./formula";
+import { type Bool, Formula } from "./formula";
 import { CHARACTERS, alignmentOf, type Alignment, type CharacterName, type CharacterType } from "./characters";
 import { timingOrder, type Timing } from "./timing";
 import type { SatBackend, SatProblem } from "./sat";
@@ -310,7 +310,7 @@ export class Game extends Formula {
     }
     return [...groups]
       .map(([timing, changes]) => ({ timing, changes }))
-      .sort((left, right) => timingOrder(left.timing) - timingOrder(right.timing));
+      .toSorted((left, right) => timingOrder(left.timing) - timingOrder(right.timing));
   }
 
   /** Makes a full snapshot for each phase boundary in use. One boundary gives a player at most one character. */
@@ -333,7 +333,7 @@ export class Game extends Formula {
       .flatMap((key) => (key[0] === "character" && key[3] !== undefined ? [key[3]] : []));
     return [...new Set([...queried, ...this.changes.map((change) => change.timing)])]
       .filter(isTiming)
-      .sort((left, right) => timingOrder(left) - timingOrder(right));
+      .toSorted((left, right) => timingOrder(left) - timingOrder(right));
   }
 
   private decode(model: ReadonlySet<number>): World {

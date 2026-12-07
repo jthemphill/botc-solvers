@@ -1,47 +1,47 @@
 import { hasAbilityAt } from "../model/abilities";
 import { soberAndHealthy } from "../model/health";
-import { TimelineFacts } from "./timeline";
+import { type TimelineFacts } from "./timeline";
 import { type BuildClaim } from "./philosopher";
 import { CHARACTERS, type CharacterName, type CharacterType } from "../model/characters";
 import { type Bool, type Game, type Timing } from "../model/game";
 import { type PuzzleDoc } from "../schema/puzzleDoc";
 
-export interface BuildDoc extends PuzzleDoc {
+export type BuildDoc = {
   readonly claims: readonly BuildClaim[];
   readonly facts: TimelineFacts;
-}
+} & PuzzleDoc;
 
-export interface PukkaContext {
+export type PukkaContext = {
   readonly poisonedBeforeResolutionByTiming: ReadonlyMap<Timing, ReadonlyMap<string, Bool>>;
   readonly resolvesByTiming: ReadonlyMap<Timing, Bool>;
-}
+};
 
 export function emptyPukkaContext(): PukkaContext {
   return { poisonedBeforeResolutionByTiming: new Map(), resolvesByTiming: new Map() };
 }
 
-export interface GodfatherChoice {
+export type GodfatherChoice = {
   readonly actor: string;
   readonly timing: Timing;
   readonly active: Bool;
   readonly targets: ReadonlyMap<string, Bool>;
-}
+};
 
-export interface GodfatherContext {
+export type GodfatherContext = {
   readonly choices: readonly GodfatherChoice[];
-}
+};
 
-export interface ShabalothChoice {
+export type ShabalothChoice = {
   readonly actor: string;
   readonly timing: Timing;
   readonly targets: ReadonlyMap<string, Bool>;
-}
+};
 
-export interface ShabalothContext {
+export type ShabalothContext = {
   readonly choices: readonly ShabalothChoice[];
-}
+};
 
-export interface NightDeathTimingContext {
+export type NightDeathTimingContext = {
   readonly beforeInfoDeathsByTiming: ReadonlyMap<Timing, ReadonlyMap<string, Bool>>;
   readonly demonKillAssignmentsByEventPlayer: ReadonlyMap<string, Bool>;
   /** The kills of each Demon character on each night. The key is the night and the character. */
@@ -49,7 +49,7 @@ export interface NightDeathTimingContext {
     string,
     { readonly most: ReadonlyMap<string, number>; readonly victims: ReadonlyMap<string, readonly Bool[]> }
   >;
-}
+};
 
 export function emptyNightDeathTimingContext(): NightDeathTimingContext {
   return {
@@ -108,7 +108,7 @@ export function roleAtBeforeEvent(
   role: CharacterName,
   event: NonNullable<PuzzleDoc["timeline"]>[number],
 ): Bool {
-  const previousTiming = doc.facts.previousTiming(event.timing as Timing);
+  const previousTiming = doc.facts.previousTiming(event.timing);
   return previousTiming === undefined ? game.actualIs(player, role) : hasAbilityAt(game, player, role, previousTiming);
 }
 

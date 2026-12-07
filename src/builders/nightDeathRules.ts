@@ -2,11 +2,11 @@ import { soberAndHealthy } from "../model/health";
 import { DeathAssignments, type AssignedDeath } from "./nightDeaths";
 import { PoChoices } from "./po";
 import { addMapValue } from "../model/keys";
-import { GoonRule } from "./goon";
+import { type GoonRule } from "./goon";
 import { type Bool, type Game, type Timing } from "../model/game";
 import { type TimelineEventDoc } from "../schema/puzzleDoc";
 import { type CompileCtx } from "../dsl/compile";
-import { type LifeOption } from "./claims";
+import type { LifeOption } from "./claimContext";
 import {
   type BuildDoc,
   type GodfatherContext,
@@ -41,7 +41,7 @@ export function applyNightDeathSourceConstraints(
   const po = new PoChoices(game);
   for (const [eventIndex, event] of (doc.timeline ?? []).entries()) {
     if (event.type !== "nightDeath") continue;
-    const timing = event.timing as Timing;
+    const timing = event.timing;
     const sources = nightDeathSources(
       game,
       doc,
@@ -124,7 +124,7 @@ export function applyDeathConsequences(
   event: TimelineEventDoc,
   { player, source, value: assignment }: AssignedDeath,
 ): void {
-  const timing = event.timing as Timing;
+  const timing = event.timing;
   const roleTimings = doc.facts.timings;
   if (source.bypassesProtection !== true) {
     game.addImplication(assignment, game.not(deathProtectionAt(game, doc, player, timing)));

@@ -7,10 +7,10 @@ import type { PuzzleDoc } from "../schema/puzzleDoc";
 import type { BuildClaim } from "./philosopher";
 import type { TimelineFacts } from "./timeline";
 
-interface Signal {
+type Signal = {
   readonly target: ChoiceAction;
   readonly shown: ChoiceAction;
-}
+};
 
 // A healthy Nightwatchman sends information to the chosen player.
 // A Vortox changes the information, but does not change the recipient.
@@ -77,7 +77,7 @@ export function applyNightwatchmanActions(
     {
       const choice = claim.type === "Nightwatchman" ? claim : undefined;
       if (choice?.chosen) {
-        const timing = (choice.timing ?? claim.timing ?? "night_1") as Timing;
+        const timing = choice.timing ?? claim.timing ?? "night_1";
         if (claim.gainedByPhilosopher !== undefined) {
           // The Philosopher must gain the ability before using it.
           // https://wiki.bloodontheclocktower.com/index.php?title=Philosopher&oldid=2421
@@ -109,7 +109,7 @@ export function applyNightwatchmanActions(
         }
       }
       for (const ping of claim.nightwatchmanPings ?? []) {
-        game.addImplication(honest(claim.name), received(claim.name, ping.player, ping.timing as Timing));
+        game.addImplication(honest(claim.name), received(claim.name, ping.player, ping.timing));
       }
     }
   }

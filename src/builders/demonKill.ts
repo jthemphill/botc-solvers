@@ -24,7 +24,7 @@ export function demonKillDeathSources(
   poCharged: Bool,
   shabalothContext: ShabalothContext,
 ): readonly NightDeathSource[] {
-  const timing = event.timing as Timing;
+  const timing = event.timing;
   const unblockedDemonKill = game.not(demonKillBlockedAt(game, doc, timing));
   const demonRoleNames = doc.script.filter((role) => CHARACTERS[role].type === "demon");
   const sourceSpecs: readonly {
@@ -195,7 +195,7 @@ export function princessDemonKillBlockers(
   return doc.claims.flatMap((claim) => {
     if (claim.type !== "Princess" || deadPlayers.has(claim.name)) return [];
     return (claim.nominations ?? []).flatMap((nomination): Bool[] => {
-      const nominationTiming = nomination.timing as Timing | undefined;
+      const nominationTiming = nomination.timing;
       if (nominationTiming === undefined || followingNight(nominationTiming) !== timing) return [];
       if (!doc.facts.executions(nominationTiming).has(nomination.player)) return [];
       return [game.allOf([hasAbilityAt(game, claim.name, "Princess", timing), healthAt(claim.name, timing)])];

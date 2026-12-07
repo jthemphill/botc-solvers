@@ -1,7 +1,7 @@
 import type { Bool, Formula } from "../model/formula";
 import { addMapValue } from "../model/keys";
 
-export interface NightDeathSource {
+export type NightDeathSource = {
   readonly id: string;
   readonly available: Bool;
   readonly players?: readonly string[];
@@ -18,13 +18,13 @@ export interface NightDeathSource {
   readonly bypassesProtection?: boolean;
   readonly requiresDemonKillOf?: string;
   readonly constrainAssignment?: (player: string, assignment: Bool) => void;
-}
+};
 
-export interface AssignedDeath {
+export type AssignedDeath = {
   readonly player: string;
   readonly source: NightDeathSource;
   readonly value: Bool;
-}
+};
 
 export class DeathAssignments {
   readonly deaths: AssignedDeath[] = [];
@@ -106,7 +106,7 @@ export class DeathAssignments {
         game.addAtLeast(
           [...assignments, ...nonDeathTargets],
           source.targetCountWhenAvailable,
-          this.available.get(source) as Bool,
+          this.available.get(source),
         );
       }
     }

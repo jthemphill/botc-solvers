@@ -1,8 +1,8 @@
 import { CHARACTERS, type CharacterName } from "./characters";
 import type { Bool, Game } from "./game";
 import type { Timing } from "./timing";
-import { constrainSelection, select } from "./actions";
 import { hasAbilityAt } from "./abilities";
+import { select } from "./actions";
 import {
   addActivePoisonSource,
   addDrunkSource,
@@ -28,7 +28,8 @@ export function addPersistentDrunking(
 ): void {
   if (timings.length === 0) return;
   const byTiming = options.activeByTiming ?? new Map<Timing, Bool>();
-  const active = options.activeIf ?? (byTiming.size === 0 ? game.constantBool(true) : game.anyOf([...byTiming.values()]));
+  const active =
+    options.activeIf ?? (byTiming.size === 0 ? game.constantBool(true) : game.anyOf([...byTiming.values()]));
   const candidates = game.players.filter((player) => options.excludedPlayers?.includes(player) !== true);
   const targets = select(game, candidates, active, 1);
   for (const timing of timings)

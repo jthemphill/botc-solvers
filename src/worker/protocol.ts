@@ -2,28 +2,28 @@ import type { SolveReport } from "../model/game";
 import type { ChoiceWitness, TraceWitness } from "../model/world";
 import type { PuzzleDoc } from "../schema/puzzleDoc";
 
-export interface SolveRequest {
+export type SolveRequest = {
   readonly type: "solve";
   readonly id: number;
   readonly doc: PuzzleDoc;
   readonly limit?: number;
-}
+};
 
-export interface SerializableWorld {
+export type SerializableWorld = {
   readonly trace?: TraceWitness;
   readonly actions?: readonly ChoiceWitness[];
   readonly actual: ReadonlyArray<readonly [string, string]>;
   readonly apparent: ReadonlyArray<readonly [string, string]>;
   readonly drunk: readonly string[];
-}
+};
 
 export type SolveSummary = Omit<SolveReport, "worlds"> & {
   readonly buildMs: number;
 };
-export interface Solved {
+export type Solved = {
   readonly worlds: readonly SerializableWorld[];
   readonly summary: SolveSummary;
-}
+};
 
 export type SolveResponse =
   | ({ readonly type: "solved"; readonly id: number } & Solved)

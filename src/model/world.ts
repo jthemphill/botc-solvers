@@ -85,7 +85,7 @@ export function validateTraceWitness(witness: TraceWitness): readonly string[] {
     const expected: Record<string, string> = { ...witness.initial };
     const changes = witness.transitions
       .filter((change) => timingOrder(change.timing) <= timingOrder(snapshot.timing))
-      .sort((a, b) => timingOrder(a.timing) - timingOrder(b.timing));
+      .toSorted((a, b) => timingOrder(a.timing) - timingOrder(b.timing));
     const atBoundary = new Map<string, string>();
     for (const change of changes) {
       const key = JSON.stringify([change.player, change.timing]);
@@ -115,19 +115,20 @@ const RULE_COUNTS: Readonly<Record<string, number>> = {
   "Cerenovus:character": 1,
 };
 
-/** Do a check of the action time, specified count, and selected targets in the witness. */
+/** Do a check of the action time, specified count, and selected targets in the witness. Returns the first error. */
 export function validateChoiceWitness(action: ChoiceWitness): readonly string[] {
-  if (action.count !== (RULE_COUNTS[action.rule] ?? action.count))
-    return [`Incorrect rule cardinality for ${action.rule}.`];
-  const actsAfterFirstNight = action.rule.startsWith("Pit-Hag:") || action.rule.startsWith("Shabaloth:");
-  if (action.active && action.timing === "night_1" && actsAfterFirstNight)
-    return [`${action.rule} cannot act on the first night.`];
-  const least = action.active ? (action.minCount ?? action.count) : 0;
-  const most = action.active ? action.count : 0;
-  if (action.selected.length < least || action.selected.length > most)
-    return [`Wrong choice count for ${action.rule}.`];
-  if (new Set(action.selected).size !== action.selected.length) return [`Duplicate choice for ${action.rule}.`];
-  if (action.selected.some((candidate) => !action.candidates.includes(candidate)))
-    return [`Illegal target for ${action.rule}.`];
-  return [];
+  const { rule, selected } = action;
+  const [least, most] = action.active ? [action.minCount ?? action.count, action.count] : [0, 0];
+  const afterFirstNight = rule.startsWith("Pit-Hag:") || rule.startsWith("Shabaloth:");
+  const checks: readonly (readonly [boolean, string])[] = [
+    [action.count !== (RULE_COUNTS[rule] ?? action.count), `Incorrect rule cardinality for ${rule}.`],
+    [action.active && action.timing === "night_1" && afterFirstNight, `${rule} cannot act on the first night.`],
+    [selected.length < least || selected.length > most, `Wrong choice count for ${rule}.`],
+    [new Set(selected).size !== selected.length, `Duplicate choice for ${rule}.`],
+    [selected.some((candidate) => !action.candidates.includes(candidate)), `Illegal target for ${rule}.`],
+  ];
+  return checks
+    .filter(([failed]) => failed)
+    .map(([, message]) => message)
+    .slice(0, 1);
 }

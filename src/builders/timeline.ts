@@ -2,7 +2,7 @@ import { isTimelineDeathEvent, type PuzzleDoc, type TimelineEventDoc } from "../
 import { timingOrder, type Timing } from "../model/timing";
 
 export function deathEventOrder(event: TimelineEventDoc): number {
-  return timingOrder(event.timing as Timing) + 0.5;
+  return timingOrder(event.timing) + 0.5;
 }
 
 export class TimelineFacts {

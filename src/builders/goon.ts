@@ -7,9 +7,9 @@ import { previousNight } from "../model/timing";
 import type { PuzzleDoc } from "../schema/puzzleDoc";
 import type { TimelineFacts } from "./timeline";
 
-interface GoonDoc extends PuzzleDoc {
+type GoonDoc = {
   readonly facts: TimelineFacts;
-}
+} & PuzzleDoc;
 
 function dayOf(night: Timing): Timing {
   return night.replace("night_", "day_") as Timing;

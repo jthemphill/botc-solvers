@@ -67,6 +67,7 @@
     "unicorn/prefer-math-min-max": "error",
     "unicorn/no-useless-switch-case": "error",
     "unicorn/no-instanceof-builtins": "error",
+    "unicorn/require-post-message-target-origin": "off",
 
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "error",
@@ -98,6 +99,19 @@
         "max-nested-callbacks": "off",
         "typescript/no-non-null-assertion": "off",
         "typescript/no-unsafe-type-assertion": "off"
+      }
+    },
+    {
+      "files": ["src/worker/client.ts"],
+      "rules": { "unicorn/prefer-add-event-listener": "off" }
+    },
+    {
+      "files": ["src/model/sat.ts"],
+      "rules": {
+        "no-underscore-dangle": [
+          "error",
+          { "allow": ["_kissat_add", "_kissat_init", "_kissat_release", "_kissat_solve", "_kissat_value"] }
+        ]
       }
     },
     {

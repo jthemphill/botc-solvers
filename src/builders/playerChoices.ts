@@ -4,18 +4,18 @@ import { CHARACTERS, type CharacterName } from "../model/characters";
 import type { Bool, Game, Timing } from "../model/game";
 import { nightActionOrder } from "../model/nightOrder";
 import type { Claim, PuzzleDoc } from "../schema/puzzleDoc";
-import { claimRole } from "./claims";
+import { claimRole } from "./claimContext";
 import type { TimelineFacts } from "./timeline";
 
-interface ChoiceDoc extends PuzzleDoc {
+type ChoiceDoc = {
   readonly facts: TimelineFacts;
-}
+} & PuzzleDoc;
 
-interface ReportedChoice {
+type ReportedChoice = {
   readonly role: CharacterName;
   readonly timing: string | undefined;
   readonly players: readonly string[];
-}
+};
 
 const PLAYER_FIELDS = ["player", "players", "left", "right", "among", "target"] as const;
 

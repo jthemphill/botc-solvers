@@ -3,7 +3,7 @@ import { isDroisonedAt, noDashiiPoisonedAt, soberAndHealthy, soberAndHealthyBefo
 import { registersAsRole } from "../model/registration";
 import { type NightDeathSource } from "./nightDeaths";
 import { slug } from "../model/keys";
-import { GoonRule } from "./goon";
+import { type GoonRule } from "./goon";
 import { nightActionOrder } from "../model/nightOrder";
 import { followingNight } from "../model/timing";
 import { type Bool, type Game, type Timing } from "../model/game";
@@ -24,7 +24,7 @@ export function nightDeathSources(
   goon: GoonRule,
   shabalothContext: ShabalothContext,
 ): readonly NightDeathSource[] {
-  const timing = event.timing as Timing;
+  const timing = event.timing;
   return [
     ...(doc.script.includes("Pit-Hag")
       ? [
@@ -147,7 +147,7 @@ export function grandmotherDeathSources(
   event: NonNullable<PuzzleDoc["timeline"]>[number],
 ): readonly NightDeathSource[] {
   if (!doc.script.includes("Grandmother")) return [];
-  const timing = event.timing as Timing;
+  const timing = event.timing;
   return doc.claims.flatMap((claim, index): NightDeathSource[] => {
     if (claim.type !== "Grandmother" || claim.grandchild === undefined || !event.players.includes(claim.grandchild))
       return [];
@@ -175,7 +175,7 @@ export function applyRequiredGrandmotherDeaths(
   demonAssignmentsByPlayer: ReadonlyMap<string, readonly Bool[]>,
 ): void {
   if (!doc.script.includes("Grandmother")) return;
-  const timing = event.timing as Timing;
+  const timing = event.timing;
   for (const claim of doc.claims) {
     if (claim.type !== "Grandmother" || claim.grandchild === undefined) continue;
     const demonKilledGrandchild = game.anyOf(demonAssignmentsByPlayer.get(claim.grandchild) ?? []);
@@ -192,17 +192,17 @@ export function moonchildDeathSources(game: Game, doc: BuildDoc, timing: Timing)
   if (!doc.script.includes("Moonchild")) return [];
   return doc.claims.flatMap((claim, index): NightDeathSource[] => {
     if (claim.type !== "Moonchild" || claim.chosen === undefined || claim.timing === undefined) return [];
-    if (followingNight(claim.timing as Timing) !== timing) return [];
+    if (followingNight(claim.timing) !== timing) return [];
     const moonchildDead =
-      doc.facts.deadBefore(claim.timing as Timing).has(claim.name) ||
+      doc.facts.deadBefore(claim.timing).has(claim.name) ||
       (doc.timeline ?? []).some(
         (event) => event.timing === claim.timing && isTimelineDeathEvent(event) && event.players.includes(claim.name),
       );
-    if (!moonchildDead || !doc.facts.livingAt(claim.timing as Timing).includes(claim.chosen)) return [];
+    if (!moonchildDead || !doc.facts.livingAt(claim.timing).includes(claim.chosen)) return [];
     const activeHealthyGoodTarget = game.allOf([
       game.actualIs(claim.name, "Moonchild"),
       soberAndHealthy(game, claim.name, timing),
-      game.isGoodAt(claim.chosen, claim.timing as Timing),
+      game.isGoodAt(claim.chosen, claim.timing),
     ]);
     if (!doc.facts.nightDeaths(timing).has(claim.chosen)) {
       game.addImplication(activeHealthyGoodTarget, deathProtectionAt(game, doc, claim.chosen, timing));
@@ -242,7 +242,7 @@ export function pukkaDeathSources(
   event: NonNullable<PuzzleDoc["timeline"]>[number],
   pukkaContext: PukkaContext,
 ): readonly NightDeathSource[] {
-  const timing = event.timing as Timing;
+  const timing = event.timing;
   const poisonedPlayers = pukkaContext.poisonedBeforeResolutionByTiming.get(timing);
   const resolves = pukkaContext.resolvesByTiming.get(timing);
   if (poisonedPlayers === undefined || resolves === undefined) return [];
@@ -262,11 +262,11 @@ export function gossipDeathSources(
   event: NonNullable<PuzzleDoc["timeline"]>[number],
   ctx: CompileCtx,
 ): readonly NightDeathSource[] {
-  const timing = event.timing as Timing;
+  const timing = event.timing;
   return doc.claims.flatMap((claim) => {
     if (claim.type !== "Gossip") return [];
     return (claim.statements ?? []).flatMap((statement, index): NightDeathSource[] => {
-      const statementTiming = statement.timing as Timing | undefined;
+      const statementTiming = statement.timing;
       if (statementTiming === undefined || followingNight(statementTiming) !== event.timing) return [];
       const learned = compile(statement.expression, game, { ...ctx, timing: statementTiming });
       return [

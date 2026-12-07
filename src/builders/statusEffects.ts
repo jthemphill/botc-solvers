@@ -15,7 +15,7 @@ import {
 } from "../model/effects";
 import { addDrunkSource, soberAndHealthy } from "../model/health";
 import { deathEventOrder } from "./timeline";
-import { GoonRule } from "./goon";
+import { type GoonRule } from "./goon";
 import { healthTimingForDayAbility, timingOrder } from "../model/timing";
 import { CHARACTERS, type CharacterName } from "../model/characters";
 import { type Bool, type Game, type Timing } from "../model/game";
@@ -35,14 +35,14 @@ export function applyMinstrelSources(game: Game, doc: BuildDoc): void {
   if (!doc.script.includes("Minstrel")) return;
   for (const event of doc.timeline ?? []) {
     if (event.type !== "execution") continue;
-    const timing = event.timing as Timing;
+    const timing = event.timing;
     const match = /^day_(\d+)$/.exec(timing);
     if (match === null) continue;
     const round = Number(match[1]);
     const executedMinion = game.anyOf(
       event.players.map((player) => characterTypeBeforeEvent(game, doc, player, "minion", event)),
     );
-    for (const minstrel of doc.facts.livingAt(event.timing as Timing)) {
+    for (const minstrel of doc.facts.livingAt(event.timing)) {
       const active = game.allOf([
         executedMinion,
         roleAtBeforeEvent(game, doc, minstrel, "Minstrel", event),
@@ -61,7 +61,7 @@ export function applySailorChoiceLegality(game: Game, doc: BuildDoc): void {
   for (const claim of doc.claims) {
     if (claim.type !== "Sailor") continue;
     for (const choice of claim.choices ?? []) {
-      const timing = choice.timing as Timing | undefined;
+      const timing = choice.timing;
       const legal =
         timing !== undefined &&
         /^night_\d+$/.test(timing) &&
@@ -153,7 +153,7 @@ export function applyVigormortisPoisonSources(
       ]);
       const timings = [...game.healthTimings]
         .filter((timing): timing is Timing => /^(night|day)_\d+$/.test(timing))
-        .filter((timing) => timingOrder(timing) > timingOrder(event.timing as Timing));
+        .filter((timing) => timingOrder(timing) > timingOrder(event.timing));
       addPersistentPoisonSource(game, timings, game.neighbors(deadPlayer), active);
     }
   }
@@ -213,9 +213,7 @@ export function livingVigormortisPathBeforeDeathEvent(
     return game.constantBool(false);
   }
   return game.anyOf(
-    doc.facts
-      .livingAt(event.timing as Timing)
-      .map((player) => roleAtBeforeEvent(game, doc, player, "Vigormortis", event)),
+    doc.facts.livingAt(event.timing).map((player) => roleAtBeforeEvent(game, doc, player, "Vigormortis", event)),
   );
 }
 

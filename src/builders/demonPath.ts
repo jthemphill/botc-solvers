@@ -13,7 +13,7 @@ export function livingScarletWomanCanCatchDemonDeath(
   event: NonNullable<PuzzleDoc["timeline"]>[number],
 ): Bool {
   if (!doc.script.includes("Scarlet Woman")) return game.constantBool(false);
-  if (doc.facts.livingAt(event.timing as Timing).length < 5) return game.constantBool(false);
+  if (doc.facts.livingAt(event.timing).length < 5) return game.constantBool(false);
   const candidates = livingPlayersAfterDeathEvent(doc, event);
   return game.anyOf(candidates.map((player) => roleAtBeforeEvent(game, doc, player, "Scarlet Woman", event)));
 }
@@ -22,7 +22,7 @@ export function livingPlayersAfterDeathEvent(
   doc: BuildDoc,
   event: NonNullable<PuzzleDoc["timeline"]>[number],
 ): readonly string[] {
-  const deadPlayers = doc.facts.deadBefore(event.timing as Timing);
+  const deadPlayers = doc.facts.deadBefore(event.timing);
   const dyingPlayers = new Set(event.players);
   return doc.players.filter((player) => !deadPlayers.has(player) && !dyingPlayers.has(player));
 }
@@ -53,7 +53,7 @@ export function applyFinalDemonPathConstraint(game: Game, doc: BuildDoc): void {
       return [
         game.allOf([
           roleAtBeforeEvent(game, doc, player, "Zombuul", death),
-          soberAndHealthy(game, player, healthTimingForDayAbility(death.timing as Timing)),
+          soberAndHealthy(game, player, healthTimingForDayAbility(death.timing)),
         ]),
       ];
     });
@@ -97,7 +97,7 @@ export function zombuulDiesForRealAt(
       deathEventOrder(candidate) < deathEventOrder(event),
   );
   if (diedBefore) return game.constantBool(true);
-  return game.not(soberAndHealthy(game, player, healthTimingForDayAbility(event.timing as Timing)));
+  return game.not(soberAndHealthy(game, player, healthTimingForDayAbility(event.timing)));
 }
 
 export function mastermindExtraDayPaths(
@@ -110,7 +110,7 @@ export function mastermindExtraDayPaths(
   const finalOrder = timingOrder(finalTiming);
   return (doc.timeline ?? []).flatMap((event): Bool[] => {
     if (event.type !== "execution") return [];
-    const timing = event.timing as Timing;
+    const timing = event.timing;
     const match = /^day_(\d+)$/.exec(timing);
     if (match === null) return [];
     const extraDay = `day_${Number(match[1]) + 1}` as Timing;
@@ -153,7 +153,7 @@ export function applyImpStarpass(
   roleTimings: readonly Timing[],
 ): void {
   if (!doc.script.includes("Imp")) return;
-  const timing = event.timing as Timing;
+  const timing = event.timing;
   const starpass = game.allOf([assignment, roleAtBeforeEvent(game, doc, deadPlayer, "Imp", event)]);
   const candidates = livingPlayersAfterDeathEvent(doc, event);
   const successors = candidates.map((candidate) => {
@@ -192,7 +192,7 @@ export function applyFangGuJump(
   roleTimings: readonly Timing[],
 ): void {
   if (!doc.script.includes("Fang Gu")) return;
-  const timing = event.timing as Timing;
+  const timing = event.timing;
   const jump = game.allOf([assignment, roleAtBeforeEvent(game, doc, deadPlayer, "Fang Gu", event)]);
   const candidates = livingPlayersAfterDeathEvent(doc, event);
   const successors = candidates.map((candidate) => {
@@ -232,8 +232,8 @@ export function applyScarletWomanCatch(
   options: { readonly excludedRoles?: readonly string[] } = {},
 ): void {
   if (!doc.script.includes("Scarlet Woman")) return;
-  if (doc.facts.livingAt(event.timing as Timing).length < 5) return;
-  const timing = event.timing as Timing;
+  if (doc.facts.livingAt(event.timing).length < 5) return;
+  const timing = event.timing;
   const demonRoles = doc.script.filter((role) => {
     if (CHARACTERS[role].type !== "demon") return false;
     const name = role;
@@ -289,7 +289,7 @@ export function livingDemonPathBeforeDeathEvent(
   allowedRoles: ReadonlySet<string>,
   eligible: (player: string) => Bool,
 ): Bool {
-  const livingPlayers = doc.facts.livingAt(event.timing as Timing);
+  const livingPlayers = doc.facts.livingAt(event.timing);
   const livingPlayerSet = new Set(livingPlayers);
   const deadPlayers = doc.players.filter((player) => !livingPlayerSet.has(player));
   const demonRoles = doc.script.filter((role) => CHARACTERS[role].type === "demon" && allowedRoles.has(role));

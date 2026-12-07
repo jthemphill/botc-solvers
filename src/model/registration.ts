@@ -80,7 +80,13 @@ export function registersAsRole(game: Game, player: string, observed: CharacterN
     const flexible = flexibility(game, actual);
     return flexible !== undefined && (observed === actual || flexible.roleTypes.includes(CHARACTERS[observed].type));
   };
-  return registration(game, player, timing, game.characterAt(player, observed, timing), game.script.filter(canRegister));
+  return registration(
+    game,
+    player,
+    timing,
+    game.characterAt(player, observed, timing),
+    game.script.filter(canRegister),
+  );
 }
 
 /** Is true when the two players register with different alignments. */

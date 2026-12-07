@@ -21,7 +21,10 @@ const STANDARD_ROWS: readonly (readonly [number, number, number, number])[] = [
   [9, 2, 3, 1],
 ];
 export const STANDARD_SETUP_COUNTS: ReadonlyMap<number, StandardSetupCounts> = new Map(
-  STANDARD_ROWS.map(([townsfolk, outsider, minion, demon], index) => [index + 5, { townsfolk, outsider, minion, demon }]),
+  STANDARD_ROWS.map(([townsfolk, outsider, minion, demon], index) => [
+    index + 5,
+    { townsfolk, outsider, minion, demon },
+  ]),
 );
 
 /**
@@ -100,7 +103,12 @@ function applyModifierBranches(game: Game, base: StandardSetupCounts, ordinary: 
     for (const modifier of modifiers.filter((_, index) => isActive(index)))
       shifts = [...new Set(shifts.flatMap((shift) => modifier.shifts.map((change) => shift + change)))];
     const options = shifts
-      .map((shift) => ({ ...base, townsfolk: base.townsfolk - shift, outsider: base.outsider + shift }))
+      .map((shift) => ({
+        townsfolk: base.townsfolk - shift,
+        outsider: base.outsider + shift,
+        minion: base.minion,
+        demon: base.demon,
+      }))
       .filter((counts) => TYPES.every((type) => counts[type] >= 0 && counts[type] <= game.players.length));
     const [only] = options;
     if (only !== undefined && options.length === 1)

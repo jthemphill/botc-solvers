@@ -23,7 +23,7 @@ export function applyTimelineConstraints(game: Game, doc: BuildDoc): void {
   for (const event of timelineEvents) {
     if (event.type === "survivedExecution") {
       for (const player of event.players) {
-        const timing = event.timing as Timing;
+        const timing = event.timing;
         const foolProtection = registerFoolExecutionProtection(game, doc, player, timing);
         game.addTruth(executionSurvivalAt(game, doc, player, timing, foolProtection));
       }
@@ -33,7 +33,7 @@ export function applyTimelineConstraints(game: Game, doc: BuildDoc): void {
 
     if (isTimelineDeathEvent(event) && event.type !== "nightDeath") {
       for (const player of event.players) {
-        game.addFalse(deathProtectionAt(game, doc, player, event.timing as Timing));
+        game.addFalse(deathProtectionAt(game, doc, player, event.timing));
       }
     }
 
@@ -46,7 +46,7 @@ export function applyTimelineConstraints(game: Game, doc: BuildDoc): void {
       game.addTruth(witchCurseSourceAvailable(game, doc, event));
     }
     if (event.type === "nominationDeath" && event.caller !== undefined && doc.script.includes("Golem")) {
-      const timing = event.timing as Timing;
+      const timing = event.timing;
       const activeHealthyGolem = game.allOf([
         hasAbilityAt(game, event.caller, "Golem", timing),
         soberAndHealthy(game, event.caller, healthTimingForDayAbility(timing)),
@@ -57,8 +57,8 @@ export function applyTimelineConstraints(game: Game, doc: BuildDoc): void {
       for (const player of event.players) {
         game.addTruth(
           game.allOf([
-            hasAbilityAt(game, player, "Tinker", event.timing as Timing),
-            soberAndHealthy(game, player, healthTimingForDayAbility(event.timing as Timing)),
+            hasAbilityAt(game, player, "Tinker", event.timing),
+            soberAndHealthy(game, player, healthTimingForDayAbility(event.timing)),
           ]),
         );
       }
@@ -111,7 +111,7 @@ export function applyResurrectionConstraints(
   const professorActions = declaredProfessorActions(game, doc);
   for (const event of doc.timeline ?? []) {
     if (event.type !== "resurrection") continue;
-    const timing = event.timing as Timing;
+    const timing = event.timing;
     const priorNight = previousNight(timing);
     for (const player of event.players) {
       const wasDead = doc.facts.deadBefore(timing).has(player);
@@ -161,17 +161,17 @@ export function applyResurrectionConstraints(
   );
 }
 
-export interface DeclaredProfessorAction {
+export type DeclaredProfessorAction = {
   readonly claimant: string;
   readonly target: string;
   readonly timing: Timing;
   readonly active: Bool;
-}
+};
 
 export function declaredProfessorActions(game: Game, doc: BuildDoc): DeclaredProfessorAction[] {
   return doc.claims.flatMap((claim) => {
     if (claim.type !== "Professor" || claim.target === undefined || claim.target === "") return [];
-    const timing = (claim.timing ?? "night_2") as Timing;
+    const timing = claim.timing ?? "night_2";
     const active = hasAbilityAt(game, claim.name, "Professor", timing);
     const validTiming = /^night_([2-9]|[1-9]\d+)$/.test(timing);
     const claimantAlive = doc.facts.livingAt(timing).includes(claim.name);
@@ -220,14 +220,14 @@ export function witchCurseSourceAvailable(
   doc: BuildDoc,
   event: NonNullable<PuzzleDoc["timeline"]>[number],
 ): Bool {
-  const timing = event.timing as Timing;
+  const timing = event.timing;
   if (event.sourceActedBeforeDeath === true) {
     return game.constantBool(true);
   }
   const abilityTiming = healthTimingForDayAbility(timing);
   return game.anyOf(
     doc.facts
-      .livingAt(event.timing as Timing)
+      .livingAt(event.timing)
       .map((player) =>
         game.allOf([
           hasAbilityAt(game, player, "Witch", abilityTiming),
