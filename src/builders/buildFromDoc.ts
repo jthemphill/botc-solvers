@@ -68,7 +68,7 @@ export function buildFromDoc(input: PuzzleDoc, backend: SatBackend): Game {
   applyAtheistRule(game, doc);
   if (doc.setup === "atheist") applyAtheistSetup(game, doc);
   const characterActions = applyCharacterActions(game, doc);
-  applyBarberSwaps(game, doc, doc.facts);
+  applyBarberSwaps(game, doc);
   applyTimelineConstraints(game, doc);
   if (doc.setup !== "atheist") applyMinstrelSources(game, doc);
   if (doc.setup !== "atheist") applySailorChoiceLegality(game, doc);
@@ -115,7 +115,7 @@ export function buildFromDoc(input: PuzzleDoc, backend: SatBackend): Game {
   if (doc.script.includes("Assassin")) enforceAbilityUseLimit(game, "Assassin", 1);
   if (doc.setup !== "atheist") {
     applyPhilosopherDrunking(game, doc);
-    applyNightwatchmanActions(game, doc, doc.facts);
+    applyNightwatchmanActions(game, doc);
     applyChangedRoleClaimExplanations(game, doc, characterActions);
     applyGoonClaimConvention(game, doc);
     applyXaanActivity(game, doc, nightDeathTiming);

@@ -1,6 +1,6 @@
 import { CHARACTERS, alignmentOf, type Alignment, type CharacterName } from "./characters";
 import type { Bool, Game } from "./game";
-import { timingOrder, type Timing } from "./timing";
+import { previousDayForNight, timingOrder, type Timing } from "./timing";
 import { hasAbilityAt } from "./abilities";
 import { isDroisonedAt, noDashiiPoisonedAt, roleSoberAndHealthyAt, soberAndHealthy } from "./health";
 
@@ -108,8 +108,8 @@ export function addInfoClaim(game: Game, claim: InfoClaim): void {
 
 /** Returns one value for each player except the observer. A value is true when an ability of the player malfunctioned. */
 function infoMalfunctions(game: Game, timing: Timing, observer: string): Bool[] {
-  const round = Number(timing.split("_")[1]);
-  const interval: Timing[] = timing.startsWith("night_") && round > 1 ? [`day_${round - 1}`, timing] : [timing];
+  const previousDay = previousDayForNight(timing);
+  const interval = previousDay === undefined ? [timing] : [previousDay, timing];
   return game.players
     .filter((player) => player !== observer)
     .map((player) => game.anyOf(interval.flatMap((when) => game.sources(["malfunction", when, player]))));

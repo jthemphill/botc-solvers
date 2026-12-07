@@ -1,6 +1,6 @@
 import { CHARACTERS, type CharacterName } from "./characters";
 import type { Bool, Game } from "./game";
-import type { Timing } from "./timing";
+import { night, phaseOf, type Timing } from "./timing";
 import { hasAbilityAt } from "./abilities";
 import { select } from "./actions";
 import {
@@ -97,16 +97,16 @@ export function addRoleDrunking(
 }
 
 /** Returns the Poisoner choice for one night. The choice exists while a Poisoner is in play. */
-export function poisonerTargetsAt(game: Game, night: Timing): ReadonlyMap<string, Bool> {
-  return game.selection(["poisonerTargets", night], () => select(game, game.players, game.roleInPlay("Poisoner"), 1));
+export function poisonerTargetsAt(game: Game, timing: Timing): ReadonlyMap<string, Bool> {
+  return game.selection(["poisonerTargets", timing], () => select(game, game.players, game.roleInPlay("Poisoner"), 1));
 }
 
 /** The player that the Poisoner chose for the night is poisoned at this time while `activeIf` is true. */
 export function addPoisonerEffect(game: Game, timing: Timing, activeIf?: Bool): void {
   const active = activeRole(game, "Poisoner", activeIf);
-  const round = timing.split("_")[1] ?? "1";
+  const { round } = phaseOf(timing);
   addActivePoisonSource(game, timing, active);
-  for (const [player, target] of poisonerTargetsAt(game, `night_${Number(round)}`))
+  for (const [player, target] of poisonerTargetsAt(game, night(round)))
     addPoisonSource(game, player, timing, game.allOf([target, active]));
 }
 

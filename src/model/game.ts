@@ -1,6 +1,6 @@
 import { type Bool, Formula } from "./formula";
 import { CHARACTERS, alignmentOf, type Alignment, type CharacterName, type CharacterType } from "./characters";
-import { timingOrder, type Timing } from "./timing";
+import { isTiming, timingOrder, type Timing } from "./timing";
 import type { SatBackend, SatProblem } from "./sat";
 import { enumerateWorlds, type SolveReport } from "./solve";
 import { World, type CharacterChange, type ChoiceWitness, type TraceWitness } from "./world";
@@ -388,8 +388,4 @@ export class Game extends Formula {
 
 function activeOf(change: ActiveChange): Bool {
   return change.active;
-}
-
-function isTiming(value: string): value is Timing {
-  return /^(night|day)_[1-9]\d*$/.test(value);
 }

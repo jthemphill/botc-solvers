@@ -1,33 +1,31 @@
+import { isTiming, night, timingOrder, type Timing } from "../model/timing";
 import { isTimelineDeathEvent, type PuzzleDoc, type TimelineEventDoc } from "../schema/puzzleDoc";
-import { timingOrder, type Timing } from "../model/timing";
 
+/** A death occurs after the start of its phase. */
 export function deathEventOrder(event: TimelineEventDoc): number {
   return timingOrder(event.timing) + 0.5;
 }
 
+type Life = { readonly dead: ReadonlySet<string>; readonly living: readonly string[] };
+
+/** The public facts of a puzzle: the phases in use, the reported events, and the living players at each time. */
 export class TimelineFacts {
   readonly timings: readonly Timing[];
   readonly nights: readonly Timing[];
   readonly finalLiving: readonly string[];
-  private readonly life = new Map<Timing, { dead: ReadonlySet<string>; living: readonly string[] }>();
-  private readonly reports = new Map<string, Set<string>>();
+  private readonly life = new Map<number, Life>();
 
   constructor(private readonly doc: PuzzleDoc) {
     this.timings = collectTimings(doc);
     const lastRound = Math.max(1, ...this.timings.map((timing) => Math.floor(timingOrder(timing) / 2)));
-    this.nights = Array.from({ length: lastRound }, (_, index) => `night_${index + 1}` as Timing);
-    for (const event of doc.timeline ?? []) {
-      const key = `${event.type}:${event.timing}`;
-      const players = this.reports.get(key) ?? new Set<string>();
-      for (const player of event.players) players.add(player);
-      this.reports.set(key, players);
-    }
-    const finalDead = this.deadBeforeOrder(Infinity);
-    this.finalLiving = doc.players.filter((player) => !finalDead.has(player));
+    this.nights = Array.from({ length: lastRound }, (_, index) => night(index + 1));
+    this.finalLiving = this.lifeBefore(Infinity).living;
   }
 
+  /** Returns the players of the events of one type at one time. Returns `undefined` when no event has a report. */
   reportedPlayers(type: TimelineEventDoc["type"], timing: Timing): ReadonlySet<string> | undefined {
-    return this.reports.get(`${type}:${timing}`);
+    const events = (this.doc.timeline ?? []).filter((event) => event.type === type && event.timing === timing);
+    return events.length === 0 ? undefined : new Set(events.flatMap((event) => event.players));
   }
 
   nightDeaths(timing: Timing): ReadonlySet<string> {
@@ -39,92 +37,75 @@ export class TimelineFacts {
   }
 
   previousTiming(timing: Timing): Timing | undefined {
-    return this.timings.filter((candidate) => timingOrder(candidate) < timingOrder(timing)).at(-1);
+    return this.timings.findLast((candidate) => timingOrder(candidate) < timingOrder(timing));
   }
 
   deadBefore(timing: Timing): ReadonlySet<string> {
-    return this.lifeAt(timing).dead;
+    return this.lifeBefore(timingOrder(timing)).dead;
   }
 
   livingAt(timing: Timing): readonly string[] {
-    return this.lifeAt(timing).living;
+    return this.lifeBefore(timingOrder(timing)).living;
   }
 
+  /** Returns the nearest player that is not dead on each side of the player. */
   neighbors(player: string, dead: ReadonlySet<string>): [string, string] {
     const index = this.doc.players.indexOf(player);
     if (index === -1) throw new Error(`Unknown player '${player}'.`);
-    return [-1, 1].map((direction) =>
-      livingNeighborInDirection(this.doc.players, index, direction as -1 | 1, dead),
-    ) as [string, string];
+    return [this.nearestLiving(index, -1, dead), this.nearestLiving(index, 1, dead)];
   }
 
-  private lifeAt(timing: Timing): { dead: ReadonlySet<string>; living: readonly string[] } {
-    let state = this.life.get(timing);
-    if (state === undefined) {
-      const dead = this.deadBeforeOrder(timingOrder(timing));
-      state = { dead, living: this.doc.players.filter((player) => !dead.has(player)) };
-      this.life.set(timing, state);
+  private nearestLiving(index: number, direction: -1 | 1, dead: ReadonlySet<string>): string {
+    const { players } = this.doc;
+    for (let offset = 1; offset < players.length; offset += 1) {
+      const neighbor = players[(index + direction * offset + players.length) % players.length];
+      if (neighbor !== undefined && !dead.has(neighbor)) return neighbor;
     }
-    return state;
+    throw new Error("Empath claims need at least one living neighbor in each direction.");
   }
 
-  private deadBeforeOrder(order: number): Set<string> {
+  private lifeBefore(order: number): Life {
+    const known = this.life.get(order);
+    if (known !== undefined) return known;
     const dead = new Set<string>();
     for (const event of this.doc.timeline ?? []) {
       if (deathEventOrder(event) >= order) continue;
-      if (isTimelineDeathEvent(event)) {
-        for (const player of event.players) dead.add(player);
-      } else if (event.type === "resurrection") {
-        for (const player of event.players) dead.delete(player);
-      }
+      if (isTimelineDeathEvent(event)) for (const player of event.players) dead.add(player);
+      if (event.type === "resurrection") for (const player of event.players) dead.delete(player);
     }
-    return dead;
+    const life = { dead, living: this.doc.players.filter((player) => !dead.has(player)) };
+    this.life.set(order, life);
+    return life;
   }
 }
 
+/** A report without a time in one of these lists has the night of its position in the list. */
+const NIGHTLY_LISTS = new Set(["checks", "counts", "malfunctions"]);
+
+/** Returns each phase that the claims and the events use, in time order. */
 function collectTimings(doc: PuzzleDoc): readonly Timing[] {
   const timings = new Set<Timing>();
-  const add = (value: unknown) => {
-    if (typeof value === "string" && /^(night|day)_[1-9]\d*$/.test(value)) timings.add(value as Timing);
+  const add = (value: unknown): void => {
+    if (typeof value === "string" && isTiming(value)) timings.add(value);
   };
-  // Read phase values from the timing, roleTiming, and drunkTimings fields.
   const visit = (value: unknown): void => {
-    if (Array.isArray(value)) {
-      for (const item of value) visit(item);
-      return;
-    }
-    if (typeof value !== "object" || value === null) return;
-    for (const [key, child] of Object.entries(value)) {
-      if (key === "timing" || key === "roleTiming") add(child);
-      else if (key === "drunkTimings" && Array.isArray(child)) child.forEach(add);
-      else if (typeof child === "object") visit(child);
-    }
+    if (Array.isArray(value)) value.forEach(visit);
+    else if (typeof value === "object" && value !== null)
+      for (const [key, child] of Object.entries(value)) {
+        if (key === "timing" || key === "roleTiming" || key === "drunkTimings") [child].flat().forEach(add);
+        else visit(child);
+      }
   };
-  for (const claim of doc.claims) {
-    const fields = claim as unknown as Record<string, unknown>;
-    for (const key of ["checks", "counts", "malfunctions"]) {
-      const entries = fields[key];
-      if (Array.isArray(entries))
-        entries.forEach((entry: { timing?: string }, index: number) =>
-          add(entry.timing ?? claim.timing ?? `night_${index + 1}`),
-        );
-    }
-    if (claim.type === "Juggler") add(claim.timing ?? "night_2");
-  }
   visit(doc.claims);
   visit(doc.timeline);
-  return [...timings].sort((left, right) => timingOrder(left) - timingOrder(right));
-}
-
-function livingNeighborInDirection(
-  players: readonly string[],
-  playerIndex: number,
-  direction: -1 | 1,
-  deadPlayers: ReadonlySet<string>,
-): string {
-  for (let offset = 1; offset < players.length; offset += 1) {
-    const neighbor = players[(playerIndex + direction * offset + players.length) % players.length] as string;
-    if (!deadPlayers.has(neighbor)) return neighbor;
+  for (const claim of doc.claims) {
+    if (claim.type === "Juggler") add(claim.timing ?? night(2));
+    for (const [key, entries] of Object.entries(claim)) {
+      if (!NIGHTLY_LISTS.has(key) || !Array.isArray(entries)) continue;
+      entries.forEach((entry: { readonly timing?: unknown }, index) => {
+        add(entry.timing ?? claim.timing ?? night(index + 1));
+      });
+    }
   }
-  throw new Error("Empath claims need at least one living neighbor in each direction.");
+  return [...timings].toSorted((left, right) => timingOrder(left) - timingOrder(right));
 }

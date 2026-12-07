@@ -11,7 +11,7 @@ import {
   registersAsEvil,
   registersAsRole,
 } from "../model/registration";
-import { day, night, type Timing } from "../model/timing";
+import { day, night, phaseOf, previousDayForNight, type Timing } from "../model/timing";
 import {
   agrees,
   report,
@@ -228,8 +228,8 @@ export const REPORT_RULES: Rules = {
   Flowergirl(game, claim, ctx) {
     for (const vote of claim.votes ?? []) {
       // The Flowergirl learns at night about the votes of the previous day.
-      const round = /^night_(\d+)$/.exec(vote.timing)?.[1];
-      const voteTiming = round === undefined ? vote.timing : day(Math.max(1, Number(round) - 1));
+      const voteTiming =
+        previousDayForNight(vote.timing) ?? (phaseOf(vote.timing).phase === "night" ? day(1) : vote.timing);
       const voted = game.anyOf(
         vote.voters.map((player) => registersAsCharacterType(game, player, "demon", voteTiming)),
       );
@@ -255,7 +255,7 @@ export const REPORT_RULES: Rules = {
     if (correctCount === undefined) return;
     const timing = timingOf(claim);
     // The Juggler guesses on the day before it learns the count.
-    const guessDay = day(Math.max(1, Number(timing.split("_")[1]) - 1));
+    const guessDay = day(Math.max(1, phaseOf(timing).round - 1));
     const correct = Object.entries(claim.guesses).map(([player, role]) =>
       registersAsRole(game, player, role, guessDay),
     );

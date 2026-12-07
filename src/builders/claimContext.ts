@@ -3,7 +3,7 @@ import { hasAbilityAt } from "../model/abilities";
 import type { Bool, Game } from "../model/game";
 import { soberAndHealthy } from "../model/health";
 import { addInfoClaim, type InfoClaim } from "../model/info";
-import { day, night, type Timing } from "../model/timing";
+import { day, night, phaseOf, type Timing } from "../model/timing";
 import type { Claim } from "../schema/puzzleDoc";
 import type { TimelineFacts } from "./timeline";
 
@@ -104,6 +104,6 @@ export function recordAbilityUse(game: Game, claim: Claim, timing: Timing): void
 
 /** Returns a night and the day of the same round. */
 export function nightAndDay(timing: Timing): Timing[] {
-  const round = /^night_(\d+)$/.exec(timing)?.[1];
-  return round === undefined ? [timing] : [timing, day(Number(round))];
+  const { phase, round } = phaseOf(timing);
+  return phase === "night" ? [timing, day(round)] : [timing];
 }

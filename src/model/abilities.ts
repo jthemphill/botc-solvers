@@ -1,6 +1,6 @@
 import { CHARACTERS, type CharacterName } from "./characters";
 import type { AbilityEvent, Bool, ChoiceAction, Game } from "./game";
-import { timingOrder, type Timing } from "./timing";
+import { phaseOf, timingOrder, type Timing } from "./timing";
 
 /** Is true when the player has the ability of the character at this time. Without a timing, the result is for the start. */
 export function hasAbilityAt(game: Game, player: string, role: CharacterName, timing?: Timing): Bool {
@@ -98,8 +98,8 @@ export function registerConditionalWake(
 /** Is true when the character wakes the player at this time. The player has the ability of the character. */
 export function wakesAt(game: Game, player: string, role: CharacterName, timing: Timing): Bool {
   const character = CHARACTERS[role];
-  const night = /^night_(\d+)$/.exec(timing)?.[1];
-  const round = night === undefined ? 0 : Number(night);
+  const { phase, round: number } = phaseOf(timing);
+  const round = phase === "night" ? number : 0;
   const schedule = { first: round === 1, second: round === 2, every: round >= 1, exceptFirst: round >= 2 };
   const scheduled = game.constantBool(character.wake !== undefined && schedule[character.wake]);
   const conditional = game.defer(["wakesOnCondition", player, role, timing], () =>

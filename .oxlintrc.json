@@ -6,7 +6,7 @@
     "suspicious": "error",
     "perf": "error"
   },
-  "ignorePatterns": ["vendor/**", "dist/**", "playwright-report/**", "test-results/**"],
+  "ignorePatterns": ["vendor/**", "dist/**", "playwright-report/**", "test-results/**", ".claude/**"],
   "rules": {
     "complexity": ["error", 10],
     "max-depth": ["error", 3],
@@ -100,6 +100,10 @@
         "typescript/no-non-null-assertion": "off",
         "typescript/no-unsafe-type-assertion": "off"
       }
+    },
+    {
+      "files": ["scripts/**"],
+      "rules": { "no-console": "off", "no-await-in-loop": "off" }
     },
     {
       "files": ["src/worker/client.ts"],

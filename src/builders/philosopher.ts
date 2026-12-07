@@ -1,7 +1,8 @@
+import type { Timing } from "../model/timing";
 import { type Claim, gainedAbilityClaim } from "../schema/puzzleDoc";
 
 /** A claim in the builder. A Philosopher claim gives the time of its choice to the claim about the gained ability. */
-export type BuildClaim = Claim & { readonly gainedByPhilosopher?: { readonly timing?: string } };
+export type BuildClaim = Claim & { readonly gainedByPhilosopher?: { readonly timing?: Timing } };
 
 /**
  * Puts the claim about a gained ability after its Philosopher claim, as a claim of its own.
