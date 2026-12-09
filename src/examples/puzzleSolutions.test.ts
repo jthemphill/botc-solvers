@@ -7,7 +7,7 @@ import type { World } from "../model/game";
 import type { Timing } from "../model/timing";
 import { loadKissat, type SatBackend } from "../model/sat";
 import { validatePuzzleDoc } from "../schema/validate";
-import { PUZZLE_EXAMPLES } from "./puzzleCatalog";
+import { PUZZLE_EXAMPLES } from "../../tests/puzzleFiles";
 
 const SOLUTION_FILE_SUFFIX = ".solutions.json";
 const EXAMPLES_DIR = fileURLToPath(new URL(".", import.meta.url));

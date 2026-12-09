@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { validatePuzzleDoc } from "../schema/validate";
-import { PUZZLE_EXAMPLES } from "./puzzleCatalog";
+import { PUZZLE_EXAMPLES } from "../../tests/puzzleFiles";
 
 describe("puzzle catalog", () => {
   test("loads every dropdown entry as a valid puzzle doc", () => {

@@ -73,7 +73,7 @@ describe("buildFromDoc", () => {
     expect(worlds.length).toBeGreaterThan(0);
   });
   test("intro puzzle parses and solves", async () => {
-    const doc = loadDoc("puzzle-intro-chef-empath.json");
+    const doc = loadDoc("intro.json");
     const worlds = await solve(doc);
     expect(worlds.length).toBeGreaterThanOrEqual(0);
   });

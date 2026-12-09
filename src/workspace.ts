@@ -25,16 +25,16 @@ export function newDraftId() {
   return crypto.getRandomValues(new Uint32Array(4)).join("-");
 }
 
-function readPuzzle(data: unknown) {
-  return docReducer(initialDoc, { type: "load", doc: validatePuzzleDoc(data) });
+function load(doc: PuzzleDoc) {
+  return docReducer(initialDoc, { type: "load", doc });
 }
 
 export function importPuzzle(data: unknown): Workspace {
-  return { source: { kind: "draft", id: newDraftId() }, doc: readPuzzle(data) };
+  return { source: { kind: "draft", id: newDraftId() }, doc: load(validatePuzzleDoc(data)) };
 }
 
 export function openExample(example: PuzzleExample, setupOnly = false): Workspace {
-  const doc = readPuzzle(example.data);
+  const doc = load(example.data);
   if (!setupOnly) return { source: { kind: "example", id: example.id }, doc };
 
   const { players, script, setup, uniqueCharacters, noKillSinking } = doc;
@@ -57,11 +57,11 @@ const database = Promise.resolve().then(() =>
 const featured: PuzzleExample = {
   id: "puzzle-34-the-vortox-conjecture",
   label: firstExample.title,
-  data: firstExample,
+  data: validatePuzzleDoc(firstExample),
 };
 
 export async function loadExamples() {
-  const { PUZZLE_EXAMPLES } = await import("./examples/puzzleCatalog");
+  const { PUZZLE_EXAMPLES } = await import("./examples/puzzleExamples");
   return PUZZLE_EXAMPLES;
 }
 

@@ -2,7 +2,7 @@
 // Usage: bun scripts/benchmark-puzzles.ts [--runs 3] [--filter text]
 import { parseArgs } from "node:util";
 import { buildFromDoc } from "../src/builders/buildFromDoc";
-import { PUZZLE_EXAMPLES } from "../src/examples/puzzleCatalog";
+import { PUZZLE_EXAMPLES } from "../tests/puzzleFiles";
 import { loadKissat } from "../src/model/sat";
 import { validatePuzzleDoc } from "../src/schema/validate";
 
