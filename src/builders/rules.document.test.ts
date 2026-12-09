@@ -127,3 +127,34 @@ test("initial role claims and explicit later role claims share a trace", async (
   changed.replaceCharacter("A", "Artist", "night_2");
   expect(await changed.solveAll()).toHaveLength(1);
 });
+
+// The Clockmaker learns the number of steps from the Demon to its nearest Minion.
+// https://wiki.bloodontheclocktower.com/Clockmaker
+const clockmaker = (distance: number, names = ["A", "B", "C", "D", "E"]) => ({
+  players: names,
+  script: ["Clockmaker", "Chef", "Baron", "Soldier", "Imp"],
+  setup: "none",
+  claims: ["Clockmaker", "Chef", "Baron", "Soldier", "Imp"].map((type, index) => ({
+    ...claim(names[index] ?? "", type),
+    ...(type === "Clockmaker" && { distance }),
+  })),
+});
+
+test("a Clockmaker number is the number of steps from the Demon to the nearest Minion", async () => {
+  // The Imp is in seat 5 and the Baron is in seat 3. The short way has 2 steps.
+  expect(await build(clockmaker(2)).solveAll()).toHaveLength(1);
+  expect(await build(clockmaker(1)).solveAll()).toHaveLength(0);
+  expect(await build(clockmaker(3)).solveAll()).toHaveLength(0);
+  expect(await build(clockmaker(2, ["Uma", "Vic", "Wes", "Xena", "Yan"])).solveAll()).toHaveLength(1);
+});
+
+test("a report of a character that has no default time needs a time", () => {
+  const doc = {
+    players: ["A", "B"],
+    script: ["Oracle", "Imp"],
+    setup: "none",
+    claims: [{ name: "A", type: "Oracle", count: 0 }, claim("B", "Imp")],
+  };
+  expect(() => build(doc)).toThrow("A's Oracle info claim needs an explicit night or day.");
+  expect(() => build({ ...doc, claims: [{ name: "A", type: "Oracle", count: 0, timing: "night_2" }] })).not.toThrow();
+});

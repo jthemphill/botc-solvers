@@ -276,7 +276,6 @@ export const REPORT_RULES: Rules = {
   },
   Knight(game, claim, ctx) {
     const among = claim.noDemonAmong;
-    if (among.length > 2) throw new Error("Knight claims can include at most 2 non-Demon players.");
     if (among.length === 0) return;
     const learned = game.anyOf(among.map((player) => game.hasCharacterType(player, "demon"))).not();
     report(game, claim, ctx, { timing: timingOf(claim), learned });
