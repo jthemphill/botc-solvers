@@ -13,14 +13,9 @@ import {
   type Timing,
 } from "../model/timing";
 import type { TimelineEventDoc, TimelineEventType } from "../schema/puzzleDoc";
-import { livingScarletWomanCanCatchDemonDeath } from "./demonPath";
-import {
-  healthyRoleAliveAt,
-  roleAtBeforeEvent,
-  timelineEventPlayerKey,
-  type BuildDoc,
-  type NightDeathTimingContext,
-} from "./doc";
+import { scarletWomanCatches } from "./demonPath";
+import { healthyRoleAliveAt, roleAtBeforeEvent, type BuildDoc } from "./doc";
+import type { NightDeaths } from "./nightDeaths";
 import { deathProtectionAt, executionSurvivalAt, healthyHolder, registerFoolExecutionProtection } from "./protection";
 
 type EventRule = (game: Game, doc: BuildDoc, event: TimelineEventDoc) => void;
@@ -81,7 +76,7 @@ const tinkerDeath: EventRule = (game, _doc, { players, timing }) => {
 
 /** The game continues. Thus a Scarlet Woman becomes the Demon when this death kills the Demon. */
 const scarletWomanCatchesDemon: EventRule = (game, doc, event) => {
-  const catches = livingScarletWomanCanCatchDemonDeath(game, doc, event);
+  const catches = scarletWomanCatches(game, doc, event);
   for (const player of event.players)
     for (const demon of demonsThatEndTheGame(game, "Legion"))
       game.addImplication(game.actualIs(player, demon), catches);
@@ -164,24 +159,21 @@ function professorActions(game: Game, doc: BuildDoc): ProfessorAction[] {
 function shabalothReturns(
   game: Game,
   doc: BuildDoc,
-  deaths: NightDeathTimingContext,
+  deaths: NightDeaths,
   { timing, player }: { readonly timing: Timing; readonly player: string },
 ): Bool {
   const chosenAt = previousNight(timing);
   if (!game.has("Shabaloth") || chosenAt === undefined) return game.constantBool(false);
-  const death = (doc.timeline ?? []).findIndex(
-    (event) => event.type === "nightDeath" && event.timing === chosenAt && event.players.includes(player),
-  );
-  const killed = deaths.demonKillAssignmentsByEventPlayer.get(timelineEventPlayerKey(death, player));
+  const killed = deaths.demonKills.find((kill) => kill.event.timing === chosenAt && kill.player === player);
   const wasDead = game.constantBool(doc.facts.deadBefore(chosenAt).has(player));
   return game.allOf([
     healthyRoleAliveAt(game, doc, "Shabaloth", timing),
-    game.anyOf([...(killed === undefined ? [] : [killed]), wasDead]),
+    game.anyOf([killed?.kill ?? game.constantBool(false), wasDead]),
   ]);
 }
 
 /** A dead player returns to life by a sober and healthy Professor or by a Shabaloth. One Professor acts. */
-export function applyResurrectionConstraints(game: Game, doc: BuildDoc, deaths: NightDeathTimingContext): void {
+export function applyResurrectionConstraints(game: Game, doc: BuildDoc, deaths: NightDeaths): void {
   const professors = professorActions(game, doc);
   const resurrections = (doc.timeline ?? []).filter((event) => event.type === "resurrection");
   for (const { timing, players } of resurrections)

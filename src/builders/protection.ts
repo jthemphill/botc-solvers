@@ -62,7 +62,7 @@ function devilsAdvocateProtectsAt(game: Game, doc: BuildDoc, player: string, tim
 }
 
 /** A healthy living Innkeeper protects the two players of a reported choice. */
-export function innkeeperProtectionAt(game: Game, doc: BuildDoc, player: string, timing: Timing): Bool {
+function innkeeperProtectionAt(game: Game, doc: BuildDoc, player: string, timing: Timing): Bool {
   if (!game.has("Innkeeper")) return game.constantBool(false);
   const dead = doc.facts.deadBefore(timing);
   return game.anyOf(

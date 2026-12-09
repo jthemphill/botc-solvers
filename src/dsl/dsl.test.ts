@@ -62,7 +62,7 @@ const SAVANT_CLAIMS = [
   },
   {
     dsl: "no p: players | p.role == Noble",
-    ts: (g: Game) => g.not(g.roleInPlay("Noble")),
+    ts: (g: Game) => g.roleInPlay("Noble").not(),
   },
 ];
 
@@ -291,7 +291,7 @@ describe("DSL", () => {
         const dsl = compile(claim.dsl, game);
         const ts = claim.ts(game);
         // The equivalence is true when the two forms have the same value.
-        game.addTruth(game.allOf([game.anyOf([game.not(dsl), ts]), game.anyOf([game.not(ts), dsl])]));
+        game.addTruth(game.allOf([game.anyOf([dsl.not(), ts]), game.anyOf([ts.not(), dsl])]));
         return (await game.solveAll()).length;
       }),
     );

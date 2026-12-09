@@ -1,6 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import { hasAbilityAt, preventWakeAt, wakePreventedAt } from "./abilities";
-import { Game, night } from "./game";
+import { Game } from "./game";
+import { night } from "./timing";
 import { addDrunkSource, soberAndHealthy, soberAndHealthyBeforeOwn } from "./health";
 import { loadKissat, type SatBackend } from "./sat";
 

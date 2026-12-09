@@ -66,7 +66,7 @@ function playersOfType(game: Game, type: CharacterType): Bool[] {
   return game.players.map((player) => game.hasCharacterType(player, type));
 }
 
-export function applyStandardSetup(game: Game): void {
+function applyStandardSetup(game: Game): void {
   const base = standardSetupCounts(game.players.length);
   for (const player of game.players)
     game.addImplication(

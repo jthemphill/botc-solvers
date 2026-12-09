@@ -24,7 +24,7 @@ export type ClaimContext = {
 
 export type ClaimType = Claim["type"];
 export type ClaimOf<T extends ClaimType> = Extract<Claim, { readonly type: T }>;
-export type Rule<T extends ClaimType> = (game: Game, claim: ClaimOf<T>, ctx: ClaimContext) => void;
+type Rule<T extends ClaimType> = (game: Game, claim: ClaimOf<T>, ctx: ClaimContext) => void;
 /** One optional rule for each claim type. */
 export type Rules = { readonly [T in ClaimType]?: Rule<T> };
 /** A report of the claimant. The default character is the claimed character. */

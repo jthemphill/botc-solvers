@@ -1,5 +1,4 @@
 import { enforceAbilityUseLimit } from "../model/abilities";
-import { lleechHost } from "../model/effects";
 import { TimelineFacts } from "./timeline";
 import { applyBarberSwaps } from "./barber";
 import { applyNightwatchmanActions } from "./nightwatchman";
@@ -8,14 +7,14 @@ import { expandPhilosopherClaims } from "./philosopher";
 import { generateNightChoices } from "./playerChoices";
 import { type Game } from "../model/game";
 import { type SatBackend } from "../model/sat";
-import { buildPuzzleModel, type PuzzleSpec } from "../model/setup";
+import { buildPuzzleModel } from "../model/setup";
 import { type PuzzleDoc } from "../schema/puzzleDoc";
 import { compile } from "../dsl/compile";
 import { applyClaim } from "./claims";
-import { type BuildDoc, emptyNightDeathTimingContext, emptyPukkaContext } from "./doc";
+import type { BuildDoc } from "./doc";
+import { deathsBeforeInfo, type NightDeaths } from "./nightDeaths";
 import {
-  applyLleechHostChoice,
-  applyLleechHostPoisoning,
+  applyLleechHost,
   applyMinstrelSources,
   applyPhilosopherDrunking,
   applyPoisonerSources,
@@ -33,115 +32,100 @@ import {
   applyShabalothChoiceConstraints,
   registerDemonChoices,
   registerDevilsAdvocateTargets,
-  registerRoleChoices,
   registerShabalothChoices,
 } from "./choices";
 import { applyPukkaPoisonChoices } from "./pukka";
 import {
   applyAtheistRule,
-  applyAtheistSetup,
   applyChangedRoleClaimExplanations,
   applyCharacterActions,
   applyEvilTwinKnowledgeClaims,
   applyGoonClaimConvention,
   applySnakeCharmerChecksBeforeDeaths,
   applyWidowCallClaims,
+  type Madness,
 } from "./claimRules";
 import { applyResurrectionConstraints, applyRiotTransformations, applyTimelineConstraints } from "./timelineRules";
 import { applyFinalDemonPathConstraint } from "./demonPath";
 import { applyNightDeathSourceConstraints, infoLifeOptions } from "./nightDeathRules";
 
-export function buildFromDoc(input: PuzzleDoc, backend: SatBackend): Game {
-  input = { ...input, claims: [...new Map(input.claims.map((claim) => [JSON.stringify(claim), claim])).values()] };
-  const doc: BuildDoc = { ...input, claims: expandPhilosopherClaims(input.claims), facts: new TimelineFacts(input) };
-  const spec: PuzzleSpec = {
-    players: doc.players,
-    script: doc.script,
-    uniqueCharacters: doc.uniqueCharacters,
-    setup: doc.setup === "none" || doc.setup === "atheist" ? false : "standard",
-  };
-  const game = buildPuzzleModel(spec, backend);
-  applyLleechHostChoice(game, doc);
-  applyGlobalConstraints(game, doc);
-  applyAtheistRule(game);
-  if (doc.setup === "atheist") applyAtheistSetup(game);
-  const madness = applyCharacterActions(game, doc);
-  applyBarberSwaps(game, doc);
-  applyTimelineConstraints(game, doc);
-  if (doc.setup !== "atheist") applyMinstrelSources(game, doc);
-  if (doc.setup !== "atheist") applySailorChoiceLegality(game, doc);
-  applyConditionalWakeSources(game, doc);
-  applyRiotTransformations(game, doc);
-  const pukkaContext = doc.setup === "atheist" ? emptyPukkaContext() : applyPukkaPoisonChoices(game, doc);
-  let nightDeathTiming = emptyNightDeathTimingContext();
-  const goon = new GoonRule(game, doc);
-  if (doc.setup !== "atheist") {
-    registerDevilsAdvocateTargets(game, doc);
-    const godfatherContext = applyGodfatherChoices(game, doc);
-    const shabalothContext = registerShabalothChoices(game, doc);
-    applyShabalothChoiceConstraints(game, doc, shabalothContext);
-    nightDeathTiming = applyNightDeathSourceConstraints(
-      game,
-      doc,
-      pukkaContext,
-      godfatherContext,
-      goon,
-      shabalothContext,
-    );
-    applyResurrectionConstraints(game, doc, nightDeathTiming);
-  }
-  applyFinalDemonPathConstraint(game, doc);
-  const claims = applySnakeCharmerChecksBeforeDeaths(game, doc);
-  if (doc.setup !== "atheist") {
-    applyPuzzlemasterSources(game, doc);
-    applySweetheartSources(game, doc);
-  }
-  for (const claim of claims)
+/** Applies the rules of the night kills. An Atheist game does not use them. */
+function applyNightRules(game: Game, doc: BuildDoc, goon: GoonRule): NightDeaths {
+  applyMinstrelSources(game, doc);
+  applySailorChoiceLegality(game, doc);
+  const pukka = applyPukkaPoisonChoices(game, doc);
+  registerDevilsAdvocateTargets(game, doc);
+  const godfather = applyGodfatherChoices(game, doc);
+  const shabaloth = registerShabalothChoices(game, doc);
+  applyShabalothChoiceConstraints(game, doc, shabaloth);
+  const deaths = applyNightDeathSourceConstraints(game, doc, { pukka, godfather, shabaloth, goon });
+  applyResurrectionConstraints(game, doc, deaths);
+  applyPuzzlemasterSources(game, doc);
+  applySweetheartSources(game, doc);
+  return deaths;
+}
+
+type Results = { readonly deaths: NightDeaths; readonly goon: GoonRule; readonly madness: Madness };
+
+/** Applies the rules of drunkenness, poison, and the claim convention. An Atheist game does not use them. */
+function applyStatusRules(game: Game, doc: BuildDoc, { deaths, goon, madness }: Results): void {
+  applyPhilosopherDrunking(game, doc);
+  applyNightwatchmanActions(game, doc);
+  applyChangedRoleClaimExplanations(game, doc, madness);
+  applyGoonClaimConvention(game, doc);
+  applyXaanActivity(game, doc, deaths);
+  applyVigormortisPoisonSources(game, doc, deaths);
+  applyPoisonerSources(game, doc, deaths, goon);
+  applyWidowSources(game, doc, goon);
+  applyWidowCallClaims(game, doc);
+  applyEvilTwinKnowledgeClaims(game, doc);
+  applyVillageIdiotSources(game);
+  registerDemonChoices(game, doc, deaths, goon.inPlay);
+}
+
+function applyClaims(game: Game, doc: BuildDoc, deaths: NightDeaths): void {
+  for (const claim of applySnakeCharmerChecksBeforeDeaths(game, doc))
     applyClaim(game, claim, {
       facts: doc.facts,
-      lifeOptions: (timing) => infoLifeOptions(game, doc, timing, nightDeathTiming),
+      lifeOptions: (timing) => infoLifeOptions(game, doc, timing, deaths),
       ignoreReports: doc.setup === "atheist",
       // A Mutant that is alive at the last phase claims a Townsfolk character. A dead Mutant claims the Mutant.
       mutantBluff: doc.facts.finalLiving.includes(claim.name),
       infoOnly: claim.gainedByPhilosopher !== undefined,
     });
-  applyLleechHostPoisoning(game, doc);
-  if (doc.script.includes("Assassin")) enforceAbilityUseLimit(game, "Assassin", 1);
-  if (doc.setup !== "atheist") {
-    applyPhilosopherDrunking(game, doc);
-    applyNightwatchmanActions(game, doc);
-    applyChangedRoleClaimExplanations(game, doc, madness);
-    applyGoonClaimConvention(game, doc);
-    applyXaanActivity(game, doc, nightDeathTiming);
-    applyVigormortisPoisonSources(game, doc, nightDeathTiming);
-    applyPoisonerSources(game, doc, nightDeathTiming, goon);
-    applyWidowSources(game, doc, goon);
-    applyWidowCallClaims(game, doc);
-    applyEvilTwinKnowledgeClaims(game, doc);
-    applyVillageIdiotSources(game);
-  }
-  if (doc.script.includes("Lleech")) {
-    const hosts = new Map(doc.players.map((player) => [player, lleechHost(game, player)]));
-    registerRoleChoices(game, doc, { role: "Lleech", timing: "night_1", targets: hosts });
-  }
+  // Each claim of an Assassin kill is one use of the ability.
+  enforceAbilityUseLimit(game, "Assassin", 1);
+}
+
+/** Makes the game of a puzzle: the setup, the reported events, and the claims of the players. */
+export function buildFromDoc(input: PuzzleDoc, backend: SatBackend): Game {
+  // A repeated claim adds no fact.
+  const claims = [...new Map(input.claims.map((claim) => [JSON.stringify(claim), claim])).values()];
+  const facts = new TimelineFacts({ ...input, claims });
+  const doc: BuildDoc = { ...input, claims: expandPhilosopherClaims(claims), facts };
+  const atheist = doc.setup === "atheist";
+  const setup = doc.setup === undefined || doc.setup === "standard" ? "standard" : false;
+  const { players, script, uniqueCharacters } = doc;
+  const game = buildPuzzleModel({ players, script, uniqueCharacters, setup }, backend);
+  applyLleechHost(game, doc);
+  for (const { expression } of doc.constraints ?? [])
+    if (expression.trim() !== "") game.addTruth(compile(expression, game));
+  applyAtheistRule(game, atheist);
+  const madness = applyCharacterActions(game, doc);
+  applyBarberSwaps(game, doc);
+  applyTimelineConstraints(game, doc);
+  applyConditionalWakeSources(game, doc);
+  applyRiotTransformations(game, doc);
+  const goon = new GoonRule(game, doc);
+  const deaths = atheist ? { kills: [], demonKills: [] } : applyNightRules(game, doc, goon);
+  applyFinalDemonPathConstraint(game, doc);
+  applyClaims(game, doc, deaths);
+  if (!atheist) applyStatusRules(game, doc, { deaths, goon, madness });
   // The Goon is the only rule that reads unknown choices. Without a Goon, the builder does not make them.
-  if (doc.setup !== "atheist") registerDemonChoices(game, doc, nightDeathTiming, goon.inPlay);
   if (goon.inPlay) {
-    generateNightChoices(
-      game,
-      doc,
-      (player, timing) =>
-        nightDeathTiming.beforeInfoDeathsByTiming.get(timing)?.get(player) ?? game.constantBool(false),
-    );
+    const never = game.constantBool(false);
+    generateNightChoices(game, doc, (player, timing) => deathsBeforeInfo(game, deaths, timing).get(player) ?? never);
     goon.resolve();
   }
   return game;
-}
-
-function applyGlobalConstraints(game: Game, doc: BuildDoc): void {
-  for (const constraint of doc.constraints ?? []) {
-    const expression = constraint.expression.trim();
-    if (expression === "") continue;
-    game.addTruth(compile(expression, game));
-  }
 }

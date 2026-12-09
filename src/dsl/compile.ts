@@ -1,5 +1,6 @@
 import type { Alignment, CharacterName, CharacterType } from "../model/characters";
-import type { Bool, Game, Timing } from "../model/game";
+import type { Bool, Game } from "../model/game";
+import type { Timing } from "../model/timing";
 import type { AstNode, BinaryOp, Quantifier } from "./ast";
 import { callBuiltIn } from "./calls";
 import { DslError, lex } from "./lex";

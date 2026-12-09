@@ -1,162 +1,100 @@
+import type { CharacterName } from "../model/characters";
+import type { Bool, Game } from "../model/game";
 import { soberAndHealthy } from "../model/health";
-import { DeathAssignments, type AssignedDeath } from "./nightDeaths";
-import { PoChoices } from "./po";
-import { addMapValue } from "../model/keys";
-import { type GoonRule } from "./goon";
-import { type Bool, type Game, type Timing } from "../model/game";
-import { type TimelineEventDoc } from "../schema/puzzleDoc";
+import type { Timing } from "../model/timing";
+import type { TimelineEventDoc } from "../schema/puzzleDoc";
 import type { LifeOption } from "./claimContext";
+import { applyGrandmotherSurvival, nightDeathSources, type SourceContext } from "./deathSources";
+import { demonKillProtectionAt, exorcistBlocks } from "./demonKill";
+import { applyDemonDeath } from "./demonPath";
+import type { BuildDoc } from "./doc";
 import {
-  type BuildDoc,
-  type GodfatherContext,
-  type NightDeathTimingContext,
-  type PukkaContext,
-  type ShabalothContext,
-  roleAtBeforeEvent,
-  timelineEventPlayerKey,
-} from "./doc";
+  constrainSources,
+  constrainTargets,
+  deathsBeforeInfo,
+  poChargedAt,
+  poChoice,
+  type DeathSource,
+  type Kill,
+  type NightDeaths,
+} from "./nightDeaths";
 import { deathProtectionAt } from "./protection";
-import {
-  applyFangGuJump,
-  applyImpStarpass,
-  applyScarletWomanCatch,
-  livingScarletWomanCanCatchDemonDeath,
-} from "./demonPath";
-import { applyRequiredGrandmotherDeaths, nightDeathSources } from "./deathSources";
-import { demonKillProtectionAt, exorcistDemonKillBlockers } from "./demonKill";
 
-export function applyNightDeathSourceConstraints(
-  game: Game,
-  doc: BuildDoc,
-  pukkaContext: PukkaContext,
-  godfatherContext: GodfatherContext,
-  goon: GoonRule,
-  shabalothContext: ShabalothContext,
-): NightDeathTimingContext {
-  const beforeInfoAssignments = new Map<Timing, Map<string, Bool[]>>();
-  const demonKillAssignments = new Map<string, Bool[]>();
-  const demonKillsByNightRole = new Map<string, { most: Map<string, number>; victims: Map<string, Bool[]> }>();
-  const po = new PoChoices(game);
-  for (const [eventIndex, event] of (doc.timeline ?? []).entries()) {
-    if (event.type !== "nightDeath") continue;
-    const timing = event.timing;
-    const sources = nightDeathSources(
-      game,
-      doc,
-      event,
-      po.chargedAt(timing),
-      pukkaContext,
-      godfatherContext,
-      goon,
-      shabalothContext,
-    );
-    const resolution = new DeathAssignments(
-      game,
-      doc.players,
-      doc.facts.deadBefore(timing),
-      doc.noKillSinking ?? false,
-    );
-    if (event.players.length === 0) for (const source of sources) resolution.bySource.set(source, []);
-    for (const player of event.players) {
-      const eligible = sources.filter((source) => source.players === undefined || source.players.includes(player));
-      game.addExactly(
-        eligible.map((source) => {
-          const value = resolution.assign(player, source);
-          applyDeathConsequences(game, doc, event, { player, source, value });
-          return value;
-        }),
-        1,
-      );
-    }
-    for (const death of resolution.deaths) {
-      const { player, source, value } = death;
-      if (source.requiresDemonKillOf !== undefined)
-        game.addImplication(value, game.anyOf(resolution.demonKills.get(source.requiresDemonKillOf) ?? []));
-      if (source.kind !== undefined)
-        addMapValue(demonKillAssignments, timelineEventPlayerKey(eventIndex, player), value);
-      for (const role of source.roles ?? []) {
-        const key = `${timing}\u0000${role}`;
-        let kills = demonKillsByNightRole.get(key);
-        if (kills === undefined) demonKillsByNightRole.set(key, (kills = { most: new Map(), victims: new Map() }));
-        kills.most.set(source.id, source.maxAssignments ?? 1);
-        addMapValue(kills.victims, player, value);
-      }
-      if (source.deathTiming === "beforeInfo") {
-        let players = beforeInfoAssignments.get(timing);
-        if (players === undefined) beforeInfoAssignments.set(timing, (players = new Map()));
-        addMapValue(players, player, value);
-      }
-    }
-    applyRequiredGrandmotherDeaths(game, doc, event, resolution.demonKills);
-    resolution.constrainSources();
-    resolution.constrainTargets((player) => demonKillProtectionAt(game, doc, player, timing));
-    po.record(
-      timing,
-      resolution,
-      game.not(
-        game.anyOf(
-          exorcistDemonKillBlockers(game, doc, timing, (player, healthTiming) =>
-            soberAndHealthy(game, player, healthTiming),
-          ),
-        ),
-      ),
-    );
-  }
-  return {
-    beforeInfoDeathsByTiming: new Map(
-      [...beforeInfoAssignments].map(([timing, players]) => [timing, unionAssignments(game, players)]),
-    ),
-    demonKillAssignmentsByEventPlayer: unionAssignments(game, demonKillAssignments),
-    demonKillsByNightRole,
-  };
-}
-
-export function unionAssignments<K>(game: Game, assignments: ReadonlyMap<K, readonly Bool[]>): ReadonlyMap<K, Bool> {
-  return new Map([...assignments].map(([key, values]) => [key, values.length === 1 ? values[0]! : game.anyOf(values)]));
-}
-
-export function applyDeathConsequences(
+/** Exactly one cause kills the player. Returns one kill for each cause that can kill the player. */
+function killsOf(
   game: Game,
   doc: BuildDoc,
   event: TimelineEventDoc,
-  { player, source, value: assignment }: AssignedDeath,
-): void {
-  const timing = event.timing;
-  const roleTimings = doc.facts.timings;
-  if (source.bypassesProtection !== true) {
-    game.addImplication(assignment, game.not(deathProtectionAt(game, doc, player, timing)));
+  player: string,
+  sources: readonly DeathSource[],
+): Kill[] {
+  const causes = sources.filter((source) => source.players?.includes(player) ?? true);
+  const kills = causes.map((source) => ({ event, player, source, value: game.newBool() }));
+  for (const { source, value } of kills) {
+    if (source.ignoresProtection !== true)
+      game.addImplication(value, deathProtectionAt(game, doc, player, event.timing).not());
+    source.onKill?.(player, value);
+    const killers: readonly CharacterName[] = source.demon?.roles ?? [];
+    applyDemonDeath(game, doc, event, { player, value, killers });
   }
-  source.constrainAssignment?.(player, assignment);
-  const succession = source.succession ?? [];
-  if (succession.includes("Imp")) applyImpStarpass(game, doc, event, player, assignment, roleTimings);
-  if (succession.includes("Fang Gu")) applyFangGuJump(game, doc, event, player, assignment, roleTimings);
-  for (const role of ["Imp", "Fang Gu"] as const) {
-    if (succession.includes(role) || !doc.script.includes(role)) continue;
-    game.addImplication(
-      game.allOf([assignment, roleAtBeforeEvent(game, doc, player, role, event)]),
-      livingScarletWomanCanCatchDemonDeath(game, doc, event),
-    );
-  }
-  applyScarletWomanCatch(game, doc, event, player, assignment, roleTimings, { excludedRoles: succession });
+  game.addExactly(
+    kills.map((kill) => kill.value),
+    1,
+  );
+  return kills;
 }
 
-export function infoLifeOptions(
-  game: Game,
-  doc: BuildDoc,
-  timing: Timing,
-  nightDeathTiming: NightDeathTimingContext,
-): readonly LifeOption[] {
-  const deadPlayers = doc.facts.deadBefore(timing);
-  const sameNightDeaths = [...(nightDeathTiming.beforeInfoDeathsByTiming.get(timing)?.entries() ?? [])].filter(
-    ([player]) => !deadPlayers.has(player),
-  );
-  return Array.from({ length: 1 << sameNightDeaths.length }, (_, mask) => {
-    const dead = new Set(deadPlayers);
-    const conditions = sameNightDeaths.map(([player, beforeInfo], index) => {
-      if ((mask & (1 << index)) === 0) return game.not(beforeInfo);
-      dead.add(player);
-      return beforeInfo;
-    });
-    return { dead, activeIf: game.allOf(conditions) };
-  });
+/** Applies the causes of death to each night death report. Returns the kills. */
+export function applyNightDeathSourceConstraints(game: Game, doc: BuildDoc, context: SourceContext): NightDeaths {
+  const all: Kill[] = [];
+  const demonKills: NightDeaths["demonKills"][number][] = [];
+  const poChose = new Map<Timing, Bool>();
+  for (const event of (doc.timeline ?? []).filter((candidate) => candidate.type === "nightDeath")) {
+    const { timing, players } = event;
+    const poCharged = poChargedAt(game, poChose, timing);
+    const sources = nightDeathSources(game, doc, event, { ...context, poCharged });
+    const kills = players.flatMap((player) => killsOf(game, doc, event, player, sources));
+    const demonKillOf = (player: string): Bool[] =>
+      kills.filter((kill) => kill.player === player && kill.source.demon !== undefined).map((kill) => kill.value);
+    for (const { source, value } of kills)
+      if (source.afterDemonKillOf !== undefined)
+        game.addImplication(value, game.anyOf(demonKillOf(source.afterDemonKillOf)));
+    for (const player of players)
+      if (demonKillOf(player).length > 0) demonKills.push({ event, player, kill: game.anyOf(demonKillOf(player)) });
+    applyGrandmotherSurvival(game, doc, event, (player) => game.anyOf(demonKillOf(player)));
+    // Without a death, each cause is unavailable or optional. With a death, the rules constrain the causes in use.
+    const inUse =
+      players.length === 0 ? sources : sources.filter((source) => kills.some((kill) => kill.source === source));
+    const night = {
+      players: doc.players,
+      dead: doc.facts.deadBefore(timing),
+      kills,
+      sources: inUse,
+      noKillSinking: doc.noKillSinking ?? false,
+    };
+    const available = constrainSources(game, night);
+    const survivors = constrainTargets(game, night, available, (player) =>
+      demonKillProtectionAt(game, doc, player, timing),
+    );
+    const exorcised = exorcistBlocks(game, doc, timing, (player) => soberAndHealthy(game, player, timing));
+    poChose.set(timing, poChoice(game, { ...night, available, survivors }, poCharged, game.anyOf(exorcised).not()));
+    all.push(...kills);
+  }
+  return { kills: all, demonKills };
+}
+
+type Option = { readonly dead: ReadonlySet<string>; readonly conditions: readonly Bool[] };
+
+/** Returns each set of dead players that is possible when the characters get their information in this night. */
+export function infoLifeOptions(game: Game, doc: BuildDoc, timing: Timing, deaths: NightDeaths): readonly LifeOption[] {
+  const dead = doc.facts.deadBefore(timing);
+  let options: Option[] = [{ dead, conditions: [] }];
+  for (const [player, dies] of deathsBeforeInfo(game, deaths, timing)) {
+    if (dead.has(player)) continue;
+    options = options.flatMap((option) => [
+      { dead: option.dead, conditions: [...option.conditions, dies.not()] },
+      { dead: new Set([...option.dead, player]), conditions: [...option.conditions, dies] },
+    ]);
+  }
+  return options.map((option) => ({ dead: option.dead, activeIf: game.allOf(option.conditions) }));
 }

@@ -148,20 +148,14 @@ export function applySnakeCharmerChecksBeforeDeaths(game: Game, doc: BuildDoc): 
 }
 
 /**
- * A game with the Atheist has no evil characters.
+ * A game with the Atheist has no evil characters. The puzzle can state that the Atheist is in play.
  * https://wiki.bloodontheclocktower.com/Atheist
  */
-export function applyAtheistRule(game: Game): void {
-  if (!game.has("Atheist")) return;
-  const inPlay = game.roleInPlay("Atheist");
+export function applyAtheistRule(game: Game, inPlay: boolean): void {
+  const atheist = inPlay ? game.constantBool(true) : game.roleInPlay("Atheist");
   for (const player of game.players)
-    for (const role of game.rolesAligned("evil")) game.addImplication(inPlay, game.actualIs(player, role).not());
-}
-
-/** The puzzle states that the Atheist is in play. */
-export function applyAtheistSetup(game: Game): void {
-  for (const player of game.players) for (const role of game.rolesAligned("evil")) game.fixNotActual(player, role);
-  if (game.has("Atheist")) game.addTruth(game.roleInPlay("Atheist"));
+    for (const role of game.rolesAligned("evil")) game.addImplication(atheist, game.actualIs(player, role).not());
+  if (inPlay && game.has("Atheist")) game.addTruth(game.roleInPlay("Atheist"));
 }
 
 /** A good player that heard the Widow call tells the truth. A Widow in play has a good player that heard the call. */

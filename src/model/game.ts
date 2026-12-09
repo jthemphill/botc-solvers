@@ -8,7 +8,6 @@ import { World, type CharacterChange, type ChoiceWitness, type TraceWitness } fr
 
 export { Bool } from "./formula";
 export { World } from "./world";
-export { day, night, type Timing } from "./timing";
 export type { SolveReport } from "./solve";
 
 const KEY_SEPARATOR = "\u0000";

@@ -1,10 +1,10 @@
 import type { CharacterName } from "../model/characters";
 import { lleechHost } from "../model/effects";
-import type { Bool, Game, Timing } from "../model/game";
+import type { Bool, Game } from "../model/game";
 import { globalDrunk, poisoned } from "../model/health";
 import { fortuneTellerRedHerrings, malfunctionCountAt } from "../model/info";
 import { chefCount, registersAsRole } from "../model/registration";
-import { isTiming } from "../model/timing";
+import { isTiming, type Timing } from "../model/timing";
 import type { AstNode } from "./ast";
 import { DslError } from "./lex";
 import { atomOf, type Value } from "./values";

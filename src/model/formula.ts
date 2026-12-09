@@ -94,10 +94,6 @@ export class Formula {
     });
   }
 
-  not(value: Bool): Bool {
-    return value.not();
-  }
-
   /** Close the formula. A later change throws an error. */
   protected seal(): SatProblem {
     this.sealed = true;

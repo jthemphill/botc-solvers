@@ -1,116 +1,94 @@
-import { hasAbilityAt } from "../model/abilities";
-import { addPoisonState, addRolePoisonChoice } from "../model/effects";
-import { soberAndHealthy, soberAndHealthyBeforeOwn } from "../model/health";
-import { type Bool, type Game, type Timing } from "../model/game";
-import { type BuildDoc, type PukkaContext, emptyPukkaContext } from "./doc";
-import { deathProtectionAt, innkeeperProtectionAt } from "./protection";
-import { demonKillBlockedAt } from "./demonKill";
+import { addPoisonState, addRolePoisonChoice, type RolePoisonChoice } from "../model/effects";
+import type { Bool, Game } from "../model/game";
+import { soberAndHealthyBeforeOwn } from "../model/health";
+import { addMapValue } from "../model/keys";
+import { day, night, phaseOf, type Timing } from "../model/timing";
 import { registerRoleChoices } from "./choices";
+import { demonKillBlockedAt } from "./demonKill";
+import { roleAliveAt, type BuildDoc, type PukkaKills } from "./doc";
+import { deathProtectionAt, healthyHolder } from "./protection";
 
-export function applyPukkaPoisonChoices(game: Game, doc: BuildDoc): PukkaContext {
-  if (!doc.script.includes("Pukka")) return emptyPukkaContext();
-  const choicesByTiming = new Map<
-    Timing,
-    {
-      readonly active: Bool;
-      readonly choiceActive: Bool;
-      readonly healthyRoleInPlay: Bool;
-      readonly activeTargetsAtChoiceTiming: ReadonlyMap<string, Bool>;
-      readonly targets: ReadonlyMap<string, Bool>;
-    }
-  >();
-  const resolvesByTiming = new Map<Timing, Bool>();
-  for (const timing of doc.facts.nights) {
-    const match = /^night_(\d+)$/.exec(timing);
-    if (match === null) continue;
-    const unblocked = game.newBool();
-    const livingPukka = game.anyOf(
-      doc.facts.livingAt(timing).map((player) => hasAbilityAt(game, player, "Pukka", timing)),
-    );
-    const choice = addRolePoisonChoice(game, "Pukka", timing, [timing], game.allOf([livingPukka, unblocked]));
-    const blocked = demonKillBlockedAt(game, doc, timing, (player, healthTiming) => {
-      if (healthTiming !== timing) return soberAndHealthy(game, player, healthTiming);
-      const currentPukkaPoison = choice.activeTargetsAtChoiceTiming.get(player);
-      return soberAndHealthyBeforeOwn(game, player, timing, {
-        kind: "poison",
-        sources: currentPukkaPoison === undefined ? [] : [currentPukkaPoison],
-      });
-    });
-    const notBlocked = game.not(blocked);
-    game.equate(unblocked, notBlocked);
-    registerRoleChoices(game, doc, { role: "Pukka", timing, targets: choice.targets, chooses: choice.choiceActive });
-    choicesByTiming.set(timing, choice);
-    resolvesByTiming.set(timing, game.allOf([livingPukka, choice.healthyRoleInPlay]));
+type PukkaNight = {
+  readonly timing: Timing;
+  readonly choice: RolePoisonChoice;
+  /** Is true when a living sober and healthy Pukka chooses. Then the player that it poisoned before dies. */
+  readonly resolves: Bool;
+};
+
+/** Makes the Pukka choice of one night. An Exorcist or a Princess can stop the choice. */
+function pukkaNight(game: Game, doc: BuildDoc, timing: Timing): PukkaNight {
+  const unblocked = game.newBool();
+  const living = roleAliveAt(game, doc, "Pukka", timing);
+  const choice = addRolePoisonChoice(game, "Pukka", timing, [timing], game.allOf([living, unblocked]));
+  // The Pukka poison of this night does not stop the character that stops the Pukka.
+  const blocked = demonKillBlockedAt(game, doc, timing, (player) =>
+    soberAndHealthyBeforeOwn(game, player, timing, {
+      kind: "poison",
+      sources: [choice.activeTargetsAtChoiceTiming.get(player) ?? []].flat(),
+    }),
+  );
+  game.equate(unblocked, blocked.not());
+  registerRoleChoices(game, doc, { role: "Pukka", timing, targets: choice.targets, chooses: choice.choiceActive });
+  return { timing, choice, resolves: game.allOf([living, choice.healthyRoleInPlay]) };
+}
+
+/** Returns the players that the choices of the earlier nights poison at the start of this night. */
+function carriedPoison(
+  game: Game,
+  doc: BuildDoc,
+  nights: readonly PukkaNight[],
+  poisons: readonly ReadonlyMap<string, Bool>[],
+): Map<string, Bool> {
+  const carried = new Map<string, Bool[]>();
+  for (const [origin, poison] of poisons.entries()) {
+    // The poison continues while the Pukka does not choose again.
+    const kept = nights.slice(origin + 1, poisons.length).map((between) => between.resolves.not());
+    for (const [player, poisoned] of poison) addMapValue(carried, player, game.allOf([poisoned, ...kept]));
   }
+  const living = doc.facts.livingAt(nights[poisons.length]?.timing ?? night(1));
+  return new Map(
+    living.flatMap((player) => (carried.has(player) ? [[player, game.anyOf(carried.get(player) ?? [])]] : [])),
+  );
+}
 
-  const poisonedBeforeResolutionByTiming = new Map<Timing, Map<string, Bool>>();
-  const poisonSeeds: Array<{ readonly originIndex: number; readonly targets: ReadonlyMap<string, Bool> }> = [];
-  const nightTimings = [...choicesByTiming.keys()];
-  for (const [timingIndex, timing] of nightTimings.entries()) {
-    const choice = choicesByTiming.get(timing);
-    const resolves = resolvesByTiming.get(timing);
-    if (choice === undefined || resolves === undefined) continue;
-    const match = /^night_(\d+)$/.exec(timing);
-    if (match === null) continue;
-    const dayTiming = `day_${match[1]}` as Timing;
-    const livingAtNight = new Set(doc.facts.livingAt(timing));
-    const livingAfterNight = new Set(doc.facts.livingAt(dayTiming));
-    const oldPoison = new Map<string, Bool>();
-
-    for (const player of livingAtNight) {
-      const carriedTargets = poisonSeeds.flatMap((seed): Bool[] => {
-        const seededTarget = seed.targets.get(player);
-        if (seededTarget === undefined) return [];
-        const survivedResolutions = nightTimings
-          .slice(seed.originIndex + 1, timingIndex)
-          .map((interveningTiming) => game.not(resolvesByTiming.get(interveningTiming) as Bool));
-        return [game.allOf([seededTarget, ...survivedResolutions])];
-      });
-      if (carriedTargets.length > 0) {
-        oldPoison.set(player, carriedTargets.length === 1 ? (carriedTargets[0] as Bool) : game.anyOf(carriedTargets));
-      }
+/** A player that the Pukka kills and that is not in the death report has protection. */
+function protectSurvivors(game: Game, doc: BuildDoc, kills: PukkaKills): void {
+  for (const [timing, players] of kills)
+    for (const [player, dies] of players) {
+      const saved = [deathProtectionAt(game, doc, player, timing), healthyHolder(game, player, "Soldier", timing)];
+      if (!doc.facts.nightDeaths(timing).has(player)) game.addImplication(dies, game.anyOf(saved));
     }
+}
 
-    if (oldPoison.size > 0) {
-      addPoisonState(game, timing, oldPoison);
-      poisonedBeforeResolutionByTiming.set(timing, oldPoison);
+/**
+ * The Pukka chooses a player each night. The player is poisoned.
+ * The player that the Pukka poisoned before dies and then becomes healthy.
+ * Returns the Pukka kills of each night.
+ */
+export function applyPukkaPoisonChoices(game: Game, doc: BuildDoc): PukkaKills {
+  const kills = new Map<Timing, Map<string, Bool>>();
+  if (!game.has("Pukka")) return kills;
+  const never = game.constantBool(false);
+  const nights = doc.facts.nights.map((timing) => pukkaNight(game, doc, timing));
+  /** The players that the choice of each earlier night poisons. */
+  const poisons: ReadonlyMap<string, Bool>[] = [];
+  for (const { timing, choice, resolves } of nights) {
+    const old = carriedPoison(game, doc, nights, poisons);
+    const dying = new Map([...old].map(([player, poisoned]) => [player, game.allOf([resolves, poisoned])]));
+    if (old.size > 0) addPoisonState(game, timing, old);
+    if (old.size > 0) kills.set(timing, dying);
+    const fresh = new Map<string, Bool>();
+    const after = new Map<string, Bool>();
+    const dayTiming = day(phaseOf(timing).round);
+    for (const player of doc.facts.livingAt(dayTiming)) {
+      const dies = dying.get(player) ?? never;
+      const poisoned = game.allOf([choice.active, choice.targets.get(player) ?? never, dies.not()]);
+      fresh.set(player, poisoned);
+      after.set(player, game.anyOf([poisoned, game.allOf([old.get(player) ?? never, resolves.not()])]));
     }
-
-    const newPoison = new Map<string, Bool>();
-    const poisonAfterResolution = new Map<string, Bool>();
-    for (const player of livingAfterNight) {
-      const selected = choice.targets.get(player);
-      if (selected === undefined) continue;
-      const oldTargetResolves = game.allOf([resolves, oldPoison.get(player) ?? game.constantBool(false)]);
-      const newlyPoisoned = game.allOf([choice.active, selected, game.not(oldTargetResolves)]);
-      newPoison.set(player, newlyPoisoned);
-      const oldPoisonPersists = game.allOf([oldPoison.get(player) ?? game.constantBool(false), game.not(resolves)]);
-      poisonAfterResolution.set(player, game.anyOf([newlyPoisoned, oldPoisonPersists]));
-    }
-    addPoisonState(game, dayTiming, poisonAfterResolution);
-    poisonSeeds.push({ originIndex: timingIndex, targets: newPoison });
+    addPoisonState(game, dayTiming, after);
+    poisons.push(fresh);
   }
-
-  for (const [timing, poisonedPlayers] of poisonedBeforeResolutionByTiming) {
-    const resolves = resolvesByTiming.get(timing);
-    if (resolves === undefined) continue;
-    const publicDeaths = doc.facts.nightDeaths(timing);
-    const livingPlayers = new Set(doc.facts.livingAt(timing));
-    for (const [player, poisoned] of poisonedPlayers) {
-      if (!livingPlayers.has(player) || publicDeaths.has(player)) continue;
-      const shouldDie = game.allOf([resolves, poisoned]);
-      const soldierProtected = doc.script.includes("Soldier")
-        ? game.allOf([hasAbilityAt(game, player, "Soldier", timing), soberAndHealthy(game, player, timing)])
-        : game.constantBool(false);
-      game.addImplication(
-        shouldDie,
-        game.anyOf([
-          deathProtectionAt(game, doc, player, timing),
-          innkeeperProtectionAt(game, doc, player, timing),
-          soldierProtected,
-        ]),
-      );
-    }
-  }
-  return { poisonedBeforeResolutionByTiming, resolvesByTiming };
+  protectSurvivors(game, doc, kills);
+  return kills;
 }

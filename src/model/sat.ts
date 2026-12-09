@@ -6,7 +6,7 @@ export type SatProblem = {
   readonly clauses: readonly Clause[];
 };
 
-export type SatResult =
+type SatResult =
   | { readonly status: "sat"; readonly model: ReadonlySet<number> }
   | { readonly status: "unsat" }
   | { readonly status: "unknown"; readonly reason: string };

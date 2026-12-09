@@ -58,7 +58,7 @@ function build({ goon, ...doc }: Scenario) {
   const game = buildFromDoc(validatePuzzleDoc(doc), backend);
   for (const [player, alignment, timing] of goon) {
     const good = game.isGoodAt(player, timing as "night_1");
-    game.addTruth(alignment === "Good" ? good : game.not(good));
+    game.addTruth(alignment === "Good" ? good : good.not());
   }
   return game;
 }

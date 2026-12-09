@@ -6,14 +6,8 @@ import { soberAndHealthy } from "../model/health";
 import { night, previousDayForNight, type Timing } from "../model/timing";
 import { isTimelineDeathEvent } from "../schema/puzzleDoc";
 import { demonKillBlockedAt, nobodyDiedDuringPreviousDay } from "./demonKill";
-import type {
-  BuildDoc,
-  GodfatherChoice,
-  GodfatherContext,
-  NightDeathTimingContext,
-  ShabalothChoice,
-  ShabalothContext,
-} from "./doc";
+import type { BuildDoc, GodfatherChoice, ShabalothChoice } from "./doc";
+import type { Kill, NightDeaths } from "./nightDeaths";
 import { deathProtectionAt } from "./protection";
 
 /** Returns the player that a claim of the actor reports as its choice on this night. */
@@ -81,15 +75,14 @@ function godfatherChoice(
   return { actor, timing, active, targets };
 }
 
-export function applyGodfatherChoices(game: Game, doc: BuildDoc): GodfatherContext {
-  if (!game.has("Godfather")) return { choices: [] };
-  const choices = doc.facts.nights.flatMap((timing) => {
+export function applyGodfatherChoices(game: Game, doc: BuildDoc): GodfatherChoice[] {
+  if (!game.has("Godfather")) return [];
+  return doc.facts.nights.flatMap((timing) => {
     const previousDay = previousDayForNight(timing);
     if (previousDay === undefined) return [];
     const outsiderDied = outsiderDiedDuring(game, doc, previousDay);
     return doc.facts.livingAt(timing).map((actor) => godfatherChoice(game, doc, actor, timing, outsiderDied));
   });
-  return { choices };
 }
 
 /** The Godfather wakes in the night after the death of an Outsider. */
@@ -129,9 +122,9 @@ export function registerDevilsAdvocateTargets(game: Game, doc: BuildDoc): void {
 }
 
 /** Makes the target variables of each living player that can be the Shabaloth. */
-export function registerShabalothChoices(game: Game, doc: BuildDoc): ShabalothContext {
-  if (!game.has("Shabaloth")) return { choices: [] };
-  const choices = doc.facts.nights.flatMap((timing) =>
+export function registerShabalothChoices(game: Game, doc: BuildDoc): ShabalothChoice[] {
+  if (!game.has("Shabaloth")) return [];
+  return doc.facts.nights.flatMap((timing) =>
     doc.facts.livingAt(timing).map((actor): ShabalothChoice => {
       const targets = new Map(doc.players.map((target) => [target, game.newBool()]));
       const holds = hasAbilityAt(game, actor, "Shabaloth", timing);
@@ -139,12 +132,11 @@ export function registerShabalothChoices(game: Game, doc: BuildDoc): ShabalothCo
       return { actor, timing, targets };
     }),
   );
-  return { choices };
 }
 
 /** The Shabaloth chooses two players each night except the first. A chosen living player dies or has protection. */
-export function applyShabalothChoiceConstraints(game: Game, doc: BuildDoc, context: ShabalothContext): void {
-  for (const { actor, timing, targets } of context.choices) {
+export function applyShabalothChoiceConstraints(game: Game, doc: BuildDoc, choices: readonly ShabalothChoice[]): void {
+  for (const { actor, timing, targets } of choices) {
     const chooses = game.allOf([
       hasAbilityAt(game, actor, "Shabaloth", timing),
       game.constantBool(timing !== night(1)),
@@ -184,8 +176,6 @@ export function registerRoleChoices(game: Game, doc: BuildDoc, { role, timing, t
 /** These Demons have their own choice actions or make no night choice. */
 const DEMONS_WITH_OWN_CHOICE = new Set(["Pukka", "Shabaloth", "Leviathan"]);
 
-type DemonKills = NonNullable<ReturnType<NightDeathTimingContext["demonKillsByNightRole"]["get"]>>;
-
 /** A drunk or poisoned Demon chooses a player and kills nobody. That choice is made only for a reader. */
 function impairedDemonChoices(
   game: Game,
@@ -209,7 +199,7 @@ function impairedDemonChoices(
   return targets;
 }
 
-type DemonChoice = { readonly role: CharacterName; readonly timing: Timing; readonly kills: DemonKills | undefined };
+type DemonChoice = { readonly role: CharacterName; readonly timing: Timing; readonly kills: readonly Kill[] };
 
 /** Registers the choice of one player that can be the Demon. A Demon kill is a choice of the victim. */
 function registerDemonChoice(
@@ -221,10 +211,14 @@ function registerDemonChoice(
   const previous = doc.facts.previousTiming(timing);
   const heldBefore = previous === undefined ? game.actualIs(actor, role) : hasAbilityAt(game, actor, role, previous);
   const choices = new Map<string, Bool>();
-  for (const [victim, values] of kills?.victims ?? [])
-    choices.set(victim, game.allOf([game.anyOf(values), heldBefore]));
+  for (const victim of new Set(kills.map((kill) => kill.player))) {
+    const killed = kills.filter((kill) => kill.player === victim).map((kill) => kill.value);
+    choices.set(victim, game.allOf([game.anyOf(killed), heldBefore]));
+  }
+  // Two reports of one night give the same name to the same kill.
+  const limits = new Map(kills.map(({ source }) => [source.demon?.name, source.most ?? 1]));
   let most = 0;
-  for (const count of kills?.most.values() ?? []) most += count;
+  for (const limit of limits.values()) most += limit;
   const active = game.anyOf([heldBefore, hasAbilityAt(game, actor, role, timing)]);
   const action = { rule: `${role}:targets`, actor, timing, active, count: Math.max(1, most), minCount: 0, choices };
   game.registerChoiceAction({ ...action, ability: role });
@@ -238,7 +232,7 @@ function registerDemonChoice(
 export function registerDemonChoices(
   game: Game,
   doc: BuildDoc,
-  nightDeathTiming: NightDeathTimingContext,
+  deaths: NightDeaths,
   withUnknownChoices: boolean,
 ): void {
   const never = game.constantBool(false);
@@ -251,7 +245,9 @@ export function registerDemonChoices(
   };
   for (const role of game.rolesOfType("demon").filter((demon) => !DEMONS_WITH_OWN_CHOICE.has(demon)))
     for (const timing of doc.facts.nights.filter((later) => later !== night(1))) {
-      const kills = nightDeathTiming.demonKillsByNightRole.get(`${timing}\u0000${role}`);
-      if (kills !== undefined || withUnknownChoices) register({ role, timing, kills });
+      const kills = deaths.kills.filter(
+        ({ event, source }) => event.timing === timing && source.demon?.roles.includes(role) === true,
+      );
+      if (kills.length > 0 || withUnknownChoices) register({ role, timing, kills });
     }
 }

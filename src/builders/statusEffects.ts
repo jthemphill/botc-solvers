@@ -19,14 +19,8 @@ import { addDrunkSource, soberAndHealthy } from "../model/health";
 import { day, healthTimingForDayAbility, night, phaseOf, timingOrder, type Timing } from "../model/timing";
 import { isTimelineDeathEvent, type TimelineEventDoc } from "../schema/puzzleDoc";
 import { registerRoleChoices } from "./choices";
-import {
-  characterTypeBeforeEvent,
-  roleAliveAt,
-  roleAtBeforeEvent,
-  timelineEventPlayerKey,
-  type BuildDoc,
-  type NightDeathTimingContext,
-} from "./doc";
+import { characterTypeBeforeEvent, roleAliveAt, roleAtBeforeEvent, type BuildDoc } from "./doc";
+import { deathsBeforeInfo, type NightDeaths } from "./nightDeaths";
 import type { GoonRule } from "./goon";
 import { deathEventOrder } from "./timeline";
 
@@ -79,18 +73,6 @@ export function applyPhilosopherDrunking(game: Game, doc: BuildDoc): void {
   }
 }
 
-type DemonKill = { readonly event: TimelineEventDoc; readonly player: string; readonly demonKill: Bool };
-
-/** Returns each player of a night death report with the value that is true when the Demon killed the player. */
-function demonKills(doc: BuildDoc, deaths: NightDeathTimingContext): DemonKill[] {
-  return (doc.timeline ?? []).flatMap((event, index) =>
-    event.players.flatMap((player) => {
-      const demonKill = deaths.demonKillAssignmentsByEventPlayer.get(timelineEventPlayerKey(index, player));
-      return event.type === "nightDeath" && demonKill !== undefined ? [{ event, player, demonKill }] : [];
-    }),
-  );
-}
-
 function livingVigormortisBefore(game: Game, doc: BuildDoc, event: TimelineEventDoc): Bool {
   return game.anyOf(
     doc.facts.livingAt(event.timing).map((player) => roleAtBeforeEvent(game, doc, player, "Vigormortis", event)),
@@ -103,15 +85,15 @@ function keptAfterVigormortisKill(
   doc: BuildDoc,
   role: CharacterName,
   timing: Timing,
-  deaths: NightDeathTimingContext,
+  deaths: NightDeaths,
 ): Bool {
   if (!game.has("Vigormortis")) return game.constantBool(false);
   return game.anyOf(
-    demonKills(doc, deaths)
+    deaths.demonKills
       .filter(({ event }) => deathEventOrder(event) < timingOrder(timing))
-      .map(({ event, player, demonKill }) =>
+      .map(({ event, player, kill }) =>
         game.allOf([
-          demonKill,
+          kill,
           roleAtBeforeEvent(game, doc, player, role, event),
           livingVigormortisBefore(game, doc, event),
         ]),
@@ -120,12 +102,12 @@ function keptAfterVigormortisKill(
 }
 
 /** Is true when a player with the ability dies in this night before the characters get their information. */
-function roleDiesBeforeInfoAt(game: Game, role: CharacterName, timing: Timing, deaths: NightDeathTimingContext): Bool {
-  const dying = deaths.beforeInfoDeathsByTiming.get(timing) ?? new Map<string, Bool>();
+function roleDiesBeforeInfoAt(game: Game, role: CharacterName, timing: Timing, deaths: NightDeaths): Bool {
+  const dying = deathsBeforeInfo(game, deaths, timing);
   return game.anyOf([...dying].map(([player, dies]) => game.allOf([dies, hasAbilityAt(game, player, role, timing)])));
 }
 
-export function applyPoisonerSources(game: Game, doc: BuildDoc, deaths: NightDeathTimingContext, goon: GoonRule): void {
+export function applyPoisonerSources(game: Game, doc: BuildDoc, deaths: NightDeaths, goon: GoonRule): void {
   if (!game.has("Poisoner")) return;
   const { nights } = doc.facts;
   for (const timing of nights)
@@ -143,12 +125,12 @@ export function applyPoisonerSources(game: Game, doc: BuildDoc, deaths: NightDea
 }
 
 /** A Minion that a Vigormortis kills poisons one Townsfolk neighbor. The puzzle gives the order of the actions. */
-export function applyVigormortisPoisonSources(game: Game, doc: BuildDoc, deaths: NightDeathTimingContext): void {
+export function applyVigormortisPoisonSources(game: Game, doc: BuildDoc, deaths: NightDeaths): void {
   if (!game.has("Vigormortis")) return;
   if (!(doc.timeline ?? []).some((event) => event.sourceActedBeforeDeath === true)) return;
-  for (const { event, player, demonKill } of demonKills(doc, deaths)) {
+  for (const { event, player, kill } of deaths.demonKills) {
     const active = game.allOf([
-      demonKill,
+      kill,
       characterTypeBeforeEvent(game, doc, player, "minion", event),
       livingVigormortisBefore(game, doc, event),
     ]);
@@ -166,7 +148,7 @@ export function applyWidowSources(game: Game, doc: BuildDoc, goon: GoonRule): vo
 }
 
 /** The Xaan poison stops when the Xaan dies. A Demon kill occurs before later information in the same night. */
-export function applyXaanActivity(game: Game, doc: BuildDoc, deaths: NightDeathTimingContext): void {
+export function applyXaanActivity(game: Game, doc: BuildDoc, deaths: NightDeaths): void {
   if (!game.has("Xaan")) return;
   for (const timing of doc.players.map((_, index) => night(index + 1))) {
     const diesFirst = roleDiesBeforeInfoAt(game, "Xaan", timing, deaths);
@@ -180,16 +162,15 @@ export function applyPuzzlemasterSources(game: Game, doc: BuildDoc): void {
     if (type === "Puzzlemaster") addPuzzlemasterDrunking(game, [name], game.actualIs(name, "Puzzlemaster"));
 }
 
-/** The Lleech host is alive at the last phase, because the game continues. */
-export function applyLleechHostChoice(game: Game, doc: BuildDoc): void {
+/** The Lleech chooses a host on the first night. The host is poisoned, and is alive at the last phase. */
+export function applyLleechHost(game: Game, doc: BuildDoc): void {
   if (!game.has("Lleech")) return;
   addLleechHostChoice(game);
-  for (const player of doc.players)
-    if (!doc.facts.finalLiving.includes(player)) game.addFalse(lleechHost(game, player));
-}
-
-export function applyLleechHostPoisoning(game: Game, doc: BuildDoc): void {
-  if (game.has("Lleech")) addLleechHostPoisoning(game, doc.facts.phases);
+  const hosts = new Map(doc.players.map((player) => [player, lleechHost(game, player)]));
+  // The game continues. Thus the host is alive.
+  for (const [player, host] of hosts) if (!doc.facts.finalLiving.includes(player)) game.addFalse(host);
+  addLleechHostPoisoning(game, doc.facts.phases);
+  registerRoleChoices(game, doc, { role: "Lleech", timing: night(1), targets: hosts });
 }
 
 /** The death of a Sweetheart makes one player drunk from that time. */

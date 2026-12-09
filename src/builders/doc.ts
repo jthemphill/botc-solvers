@@ -3,7 +3,8 @@ import { soberAndHealthy } from "../model/health";
 import { type TimelineFacts } from "./timeline";
 import { type BuildClaim } from "./philosopher";
 import type { CharacterName, CharacterType } from "../model/characters";
-import { type Bool, type Game, type Timing } from "../model/game";
+import type { Bool, Game } from "../model/game";
+import type { Timing } from "../model/timing";
 import type { PuzzleDoc, TimelineEventDoc } from "../schema/puzzleDoc";
 
 export type BuildDoc = {
@@ -11,14 +12,8 @@ export type BuildDoc = {
   readonly facts: TimelineFacts;
 } & PuzzleDoc;
 
-export type PukkaContext = {
-  readonly poisonedBeforeResolutionByTiming: ReadonlyMap<Timing, ReadonlyMap<string, Bool>>;
-  readonly resolvesByTiming: ReadonlyMap<Timing, Bool>;
-};
-
-export function emptyPukkaContext(): PukkaContext {
-  return { poisonedBeforeResolutionByTiming: new Map(), resolvesByTiming: new Map() };
-}
+/** The Pukka kills of each night. A value is true when the Pukka kills the player in that night. */
+export type PukkaKills = ReadonlyMap<Timing, ReadonlyMap<string, Bool>>;
 
 export type GodfatherChoice = {
   readonly actor: string;
@@ -27,41 +22,11 @@ export type GodfatherChoice = {
   readonly targets: ReadonlyMap<string, Bool>;
 };
 
-export type GodfatherContext = {
-  readonly choices: readonly GodfatherChoice[];
-};
-
 export type ShabalothChoice = {
   readonly actor: string;
   readonly timing: Timing;
   readonly targets: ReadonlyMap<string, Bool>;
 };
-
-export type ShabalothContext = {
-  readonly choices: readonly ShabalothChoice[];
-};
-
-export type NightDeathTimingContext = {
-  readonly beforeInfoDeathsByTiming: ReadonlyMap<Timing, ReadonlyMap<string, Bool>>;
-  readonly demonKillAssignmentsByEventPlayer: ReadonlyMap<string, Bool>;
-  /** The kills of each Demon character on each night. The key is the night and the character. */
-  readonly demonKillsByNightRole: ReadonlyMap<
-    string,
-    { readonly most: ReadonlyMap<string, number>; readonly victims: ReadonlyMap<string, readonly Bool[]> }
-  >;
-};
-
-export function emptyNightDeathTimingContext(): NightDeathTimingContext {
-  return {
-    beforeInfoDeathsByTiming: new Map(),
-    demonKillAssignmentsByEventPlayer: new Map(),
-    demonKillsByNightRole: new Map(),
-  };
-}
-
-export function timelineEventPlayerKey(eventIndex: number, player: string): string {
-  return `${eventIndex}\u0000${player}`;
-}
 
 /** Is true when a living player has the ability at this time. */
 export function roleAliveAt(game: Game, doc: BuildDoc, role: CharacterName, timing: Timing): Bool {

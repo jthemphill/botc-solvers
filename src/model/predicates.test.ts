@@ -2,7 +2,8 @@ import { beforeAll, expect, test } from "bun:test";
 import { hasAbilityAt, isDemonAt } from "./abilities";
 import type { CharacterName } from "./characters";
 import { addPoisonerEffect, addRoleDrunking, poisonerTargetsAt } from "./effects";
-import { Game, type Bool, type Timing } from "./game";
+import { Game, type Bool } from "./game";
+import type { Timing } from "./timing";
 import { fixPoisoned, isDroisonedAt, noDashiiPoisonedAt, roleSoberAndHealthyAt } from "./health";
 import {
   addInfoClaim,
