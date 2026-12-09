@@ -30,7 +30,7 @@ function scenario(chefCount: number, options: { dead?: boolean; names?: string[]
 
 async function chefClaimantRoles(doc: ReturnType<typeof scenario>): Promise<string[]> {
   const worlds = await buildFromDoc(validatePuzzleDoc(doc), backend).solveAll();
-  return worlds.map((world) => world.actualRole(doc.players[0] as string)).sort();
+  return worlds.map((world) => world.actualRole(doc.players[0] as string)).toSorted();
 }
 
 test("a living Mutant can claim a Townsfolk character with false information", async () => {

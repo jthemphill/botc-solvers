@@ -88,7 +88,7 @@ describe("puzzle document reducer", () => {
       script: [],
       claims: [
         {
-          type: "Sage",
+          type: "Artist",
           name: "A",
           info: [{ timing: "night_1", expression: "B.role == `No Dashii`" }],
         },
@@ -97,7 +97,7 @@ describe("puzzle document reducer", () => {
 
     const loaded = reducer(doc, { type: "load", doc });
 
-    expect(loaded.script).toContain("Sage");
+    expect(loaded.script).toContain("Artist");
     expect(loaded.script).toContain("No Dashii");
   });
 
@@ -385,7 +385,7 @@ describe("puzzle document reducer", () => {
 
     const withKill = reducer(doc, {
       type: "addClaim",
-      claim: { type: "Slayer", name: "A", timing: "day_1", target: "B", killed: true, gameContinued: true },
+      claim: { type: "Slayer", name: "A", timing: "day_1", target: "B", killed: true },
     });
 
     expect(withKill.claims).toEqual([{ type: "Slayer", name: "A", timing: "day_1", target: "B", killed: true }]);
@@ -437,7 +437,6 @@ describe("puzzle document reducer", () => {
       {
         actual: [["A", "Imp"]],
         apparent: [["A", "Imp"]],
-        poisoned: [],
         drunk: [],
       },
     ];

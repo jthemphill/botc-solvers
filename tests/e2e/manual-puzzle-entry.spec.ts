@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { isCharacterName } from "../../src/model/characters";
 import type { PuzzleDoc, TimelineEventDoc } from "../../src/schema/puzzleDoc";
 import { CLAIM_EDITOR_CASES } from "../../src/examples/editorCases";
 import {
@@ -21,7 +22,8 @@ import {
 
 for (const { name, script, claims } of CLAIM_EDITOR_CASES) {
   test(`creates and exports ${name}`, async ({ page }) => {
-    const doc: PuzzleDoc = { title: name, players: ["Ada", "Ben", "Cara"], setup: "none", script, claims };
+    const players = ["Ada", "Ben", "Cara"];
+    const doc: PuzzleDoc = { title: name, players, setup: "none", script: script.filter(isCharacterName), claims };
     await enterPuzzle(page, doc);
     expect(comparableDoc(await exportPuzzleDoc(page))).toEqual(comparableDoc(doc));
   });

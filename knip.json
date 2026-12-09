@@ -2,6 +2,5 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": ["src/main.tsx", "src/worker/solver.worker.ts", "scripts/*.ts"],
   "project": ["src/**/*.{ts,tsx}", "scripts/**/*.ts", "tests/**/*.ts"],
-  "ignore": [".claude/**", "vendor/**"],
-  "ignoreDependencies": ["@fontsource-variable/dm-sans", "@fontsource/castoro", "oxlint-tsgolint"]
+  "ignoreDependencies": ["@fontsource-variable/dm-sans", "@fontsource/castoro"]
 }

@@ -154,11 +154,11 @@ test("Barber swaps preserve alignment when good and evil players exchange charac
 test("renaming players and duplicating a death report preserve a Barber swap", async () => {
   const doc = scenario();
   doc.timeline.push(...doc.timeline);
-  const renamed = JSON.parse(JSON.stringify(doc).replace(/"([A-F])"/g, '"Player $1"'));
+  const renamed = JSON.parse(JSON.stringify(doc).replace(/"([A-F])"/g, '"Player $1"')) as typeof doc;
   const game = build(renamed);
   game.addTruth(game.characterAt("Player C", "Witch", "night_2"));
   game.addTruth(game.characterAt("Player D", "No Dashii", "night_2"));
   const worlds = await game.solveAll();
   expect(worlds).toHaveLength(1);
-  expect(worlds[0]!.trace!.transitions.filter((change) => change.rule === "Barber")).toHaveLength(2);
+  expect(worlds[0]!.trace.transitions.filter((change) => change.rule === "Barber")).toHaveLength(2);
 });

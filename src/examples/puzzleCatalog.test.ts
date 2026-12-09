@@ -19,21 +19,6 @@ describe("puzzle catalog", () => {
     expect(ids.has("puzzle-30-the-babel-fish-is-a-dead-giveaway-right")).toBe(true);
   });
 
-  test("uses arbitrary expressions only for Gossip, Savant, and Artist", () => {
-    for (const example of PUZZLE_EXAMPLES) {
-      const doc = validatePuzzleDoc(example.data);
-
-      for (const claim of doc.claims) {
-        const infoExpressions = (claim.info ?? []).filter((info) => info.expression?.trim());
-        if (claim.type === "Artist") {
-          continue;
-        }
-
-        expect(infoExpressions, `${example.id}: ${claim.name} ${claim.type}`).toHaveLength(0);
-      }
-    }
-  });
-
   test("reserves custom constraints for rules specified by the source image", () => {
     const expected = new Set([
       "puzzle-56-meanwhile-at-the-legion-of-doom", // The setup includes standard games and Legion games.
@@ -88,7 +73,6 @@ describe("puzzle catalog", () => {
         { timing: "night_2", count: 0 },
       ],
     });
-    expect(doc.claims.flatMap((claim) => claim.info ?? []).map((info) => "text" in info)).not.toContain(true);
     expect(doc.timeline).toEqual([
       { timing: "day_1", type: "witchCurse", players: ["Steph"] },
       { timing: "day_1", type: "execution", players: ["Aoife"] },
@@ -98,26 +82,15 @@ describe("puzzle catalog", () => {
 
   test("uses specific Witch curse and Slayer shot timeline deaths", () => {
     const examples = new Map(PUZZLE_EXAMPLES.map((example) => [example.id, validatePuzzleDoc(example.data)]));
+    const event = (id: string, index: number) => examples.get(id)?.timeline?.[index];
 
-    expect(examples.get("puzzle-03a-not-throwing-away-my-shot")?.timeline?.[0]).toMatchObject({
-      type: "slayerShot",
-      players: ["Tom"],
-    });
-    expect(examples.get("puzzle-03b-not-throwing-away-my-shot")?.timeline?.[0]).toMatchObject({
-      type: "slayerShot",
-      players: ["Anna"],
-    });
-    expect(examples.get("puzzle-19-he-could-be-you-he-could-be-me")?.timeline?.[2]).toMatchObject({
+    expect(event("puzzle-03a-not-throwing-away-my-shot", 0)).toMatchObject({ type: "slayerShot", players: ["Tom"] });
+    expect(event("puzzle-03b-not-throwing-away-my-shot", 0)).toMatchObject({ type: "slayerShot", players: ["Anna"] });
+    expect(event("puzzle-19-he-could-be-you-he-could-be-me", 2)).toMatchObject({
       type: "slayerShot",
       players: ["Oscar"],
     });
-    expect(examples.get("puzzle-34-the-vortox-conjecture")?.timeline?.[0]).toMatchObject({
-      type: "witchCurse",
-      players: ["Steph"],
-    });
-    expect(examples.get("puzzle-39-squid-game")?.timeline?.[0]).toMatchObject({
-      type: "witchCurse",
-      players: ["Tom"],
-    });
+    expect(event("puzzle-34-the-vortox-conjecture", 0)).toMatchObject({ type: "witchCurse", players: ["Steph"] });
+    expect(event("puzzle-39-squid-game", 0)).toMatchObject({ type: "witchCurse", players: ["Tom"] });
   });
 });

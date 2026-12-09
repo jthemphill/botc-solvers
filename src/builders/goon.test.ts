@@ -14,14 +14,14 @@ beforeAll(async () => {
 // Each night, the first player to choose the Goon with their ability is drunk until dusk.
 // The Goon becomes the alignment of that player.
 // https://wiki.bloodontheclocktower.com/Goon
-interface Options {
+type Options = {
   readonly names?: readonly string[];
   readonly claims?: (names: readonly string[]) => readonly Record<string, unknown>[];
   readonly constraints?: readonly string[];
   /** The alignments of the player in the second seat, such as "Evil night_1". */
   readonly goon?: readonly string[];
   readonly timeline?: (names: readonly string[]) => readonly Record<string, unknown>[];
-}
+};
 
 /** Returns a claim without reports. The Monk has no claim type, so a Mayor claim holds its place. */
 function bareClaim(role: string): Record<string, unknown> {
@@ -181,7 +181,7 @@ test("Goon results do not change with new names, duplicate reports, or redundant
   expect(await worldCount(scenario(POISONER_TABLE, { names, claims: empathClaim(1), goon: evilGoon }))).toBe(1);
   expect(await worldCount(scenario(POISONER_TABLE, { names, claims: empathClaim(0), goon: evilGoon }))).toBe(0);
 
-  const twice = (names: readonly string[]) => [...idiotClaim(3, false)(names), ...idiotClaim(3, false)(names)];
+  const twice = (seats: readonly string[]) => [...idiotClaim(3, false)(seats), ...idiotClaim(3, false)(seats)];
   expect(await worldCount(scenario(IDIOT_TABLE, { claims: twice }))).toBe(0);
   const redundant = ["B.initial_role == Goon", "one Goon.~initial_role"];
   expect(await worldCount(scenario(IDIOT_TABLE, { claims: idiotClaim(1, false), constraints: redundant }))).toBe(1);

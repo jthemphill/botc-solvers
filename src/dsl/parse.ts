@@ -139,9 +139,8 @@ class Parser {
   }
 
   private identifier(name: Token): AstNode {
-    if (!this.match("lparen")) return { kind: "path", root: name.text, fields: [], span: name.span };
-    const { items, end } = this.list("rparen");
-    const args = items.map((value) => ({ value }));
+    if (!this.match("lparen")) return { kind: "path", root: name.text, span: name.span };
+    const { items: args, end } = this.list("rparen");
     return { kind: "call", name: name.text, nameSpan: name.span, args, span: { start: name.span.start, end } };
   }
 

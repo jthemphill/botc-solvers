@@ -50,7 +50,7 @@ class Args {
   private arg(index: number): AstNode {
     const arg = this.node.args[index];
     if (arg === undefined) throw new DslError(this.usage, this.node.span);
-    return arg.value;
+    return arg;
   }
 
   private fail(index: number, expected: string): never {

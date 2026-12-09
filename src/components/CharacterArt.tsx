@@ -20,16 +20,21 @@ const rows = [
   ["Tea Lady", "Tinker", "Town Crier", "Village Idiot", "Vigormortis", "Widow"],
   ["Xaan", "Zombuul", "seat", "tower"],
 ];
-const positions = new Map(rows.flat().map((name, index) => [name, index]));
+const names = rows.flat();
 const colors = ["lilac", "sage", "apricot", "rose", "sky", "mint", "peach"];
 
+/** Gives the position of the picture of the character in the sprite sheet, or -1. */
+function position(role?: string): number {
+  return names.indexOf(canonicalRoleName(role) ?? role ?? "");
+}
+
 export function characterColor(role?: string) {
-  const index = positions.get(canonicalRoleName(role) ?? role ?? "");
-  return index === undefined ? "paper" : colors[index % colors.length];
+  const index = position(role);
+  return index < 0 ? "paper" : colors[index % colors.length];
 }
 
 export function CharacterArt({ role }: { role?: string }) {
-  const index = positions.get(canonicalRoleName(role) ?? role ?? "") ?? positions.get("seat")!;
+  const index = position(role) < 0 ? names.indexOf("seat") : position(role);
   const maskPosition = `${((index % 6) * 100) / 5}% ${(Math.floor(index / 6) * 100) / (rows.length - 1)}%`;
   return <span className="character-art" style={{ maskPosition }} aria-hidden="true" />;
 }

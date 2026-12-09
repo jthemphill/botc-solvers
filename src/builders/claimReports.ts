@@ -108,6 +108,14 @@ function savantStatement(game: Game, options: readonly Bool[], timing: Timing): 
 
 /** The rules for claims about information that the claimant learned. */
 export const REPORT_RULES: Rules = {
+  /** Each statement of an Artist claim is one report. The expression gives the information. */
+  Artist(game, claim, ctx) {
+    for (const info of claim.info ?? []) {
+      const expression = info.expression?.trim() ?? "";
+      if (expression === "") continue;
+      report(game, claim, ctx, { timing: timingOf(claim, 0, info.timing), learned: compile(expression, game) });
+    }
+  },
   Godfather(game, claim, ctx) {
     const claimed = claim.outsiderRoles ?? [];
     if (claimed.length === 0) return;

@@ -1,12 +1,11 @@
 import { hasAbilityAt } from "../model/abilities";
 import { drunk, fixPoisoned, soberAndHealthy } from "../model/health";
-import { addInfoClaim } from "../model/info";
+import { addInfoClaim, setPossibleActualRoles } from "../model/info";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CharacterName } from "../model/characters";
 import type { Game } from "../model/game";
-import { setPossibleActualRoles } from "../model/info";
 import { loadKissat, type SatBackend } from "../model/sat";
 import type { PuzzleDoc } from "../schema/puzzleDoc";
 import { validatePuzzleDoc } from "../schema/validate";
@@ -41,16 +40,10 @@ function roleConstraints({
 }
 
 function buildFromDoc(doc: TestPuzzleDoc, backend: SatBackend): Game {
-  const { roleConstraints: roleConstraintFixture, ...puzzleDoc } = doc;
+  const { roleConstraints: fixture = roleConstraints({}), ...puzzleDoc } = doc;
   const game = buildPuzzleFromDoc(puzzleDoc, backend);
-  for (const possible of roleConstraintFixture?.possible ?? []) {
-    if (possible.name && possible.roles.length > 0) setPossibleActualRoles(game, possible.name, possible.roles);
-  }
-  for (const excluded of roleConstraintFixture?.excluded ?? []) {
-    if (excluded.name) {
-      for (const role of excluded.roles) game.fixNotActual(excluded.name, role);
-    }
-  }
+  for (const { name, roles } of fixture.possible) if (roles.length > 0) setPossibleActualRoles(game, name, roles);
+  for (const { name, roles } of fixture.excluded) for (const role of roles) game.fixNotActual(name, role);
   return game;
 }
 
@@ -1122,15 +1115,15 @@ describe("buildFromDoc", () => {
     const worlds = await buildFromDoc(
       {
         players: ["A", "B"],
-        script: ["Sage", "Imp"],
+        script: ["Artist", "Imp"],
         setup: "none",
         roleConstraints: roleConstraints({
-          possible: [{ name: "A", roles: ["Sage"] }],
-          excluded: [{ name: "B", roles: ["Sage"] }],
+          possible: [{ name: "A", roles: ["Artist"] }],
+          excluded: [{ name: "B", roles: ["Artist"] }],
         }),
         claims: [
           {
-            type: "Sage",
+            type: "Artist",
             name: "A",
             info: [{ timing: "night_1", expression: "B.role == Imp" }],
           },
@@ -1139,7 +1132,7 @@ describe("buildFromDoc", () => {
       backend,
     ).solveAll();
     expect(worlds).toHaveLength(1);
-    expect(worlds[0]?.actualRole("A")).toBe("Sage");
+    expect(worlds[0]?.actualRole("A")).toBe("Artist");
     expect(worlds[0]?.actualRole("B")).toBe("Imp");
   });
   test("later good changed-role claims require Pit-Hag transformation or Cerenovus madness", async () => {
@@ -1214,20 +1207,20 @@ describe("buildFromDoc", () => {
     const worlds = await buildFromDoc(
       {
         players: ["A", "B", "C"],
-        script: ["Sweetheart", "Chef", "Imp"],
+        script: ["Sweetheart", "Artist", "Imp"],
         setup: "none",
         uniqueCharacters: true,
         roleConstraints: roleConstraints({
           possible: [
             { name: "A", roles: ["Sweetheart"] },
-            { name: "B", roles: ["Chef"] },
+            { name: "B", roles: ["Artist"] },
             { name: "C", roles: ["Imp"] },
           ],
         }),
         timeline: [{ timing: "day_1", type: "execution", players: ["A"] }],
         claims: [
           {
-            type: "Chef",
+            type: "Artist",
             name: "B",
             info: [
               { timing: "day_1", expression: "C.role == Imp" },
@@ -3552,34 +3545,6 @@ describe("buildFromDoc", () => {
     expect(worlds[0]?.isDrunk("B", "night_1")).toBe(true);
     expect(worlds[0]?.isDrunk("B", "night_2")).toBe(false);
   });
-  test("custom info statements can use an explicit active role", async () => {
-    const worlds = await buildFromDoc(
-      {
-        players: ["A", "B", "C"],
-        script: ["Philosopher", "Snake Charmer", "Seamstress", "Imp"],
-        setup: "none",
-        uniqueCharacters: true,
-        roleConstraints: roleConstraints({
-          possible: [
-            { name: "A", roles: ["Philosopher"] },
-            { name: "B", roles: ["Snake Charmer"] },
-            { name: "C", roles: ["Imp"] },
-          ],
-        }),
-        claims: [
-          {
-            type: "Philosopher",
-            name: "A",
-            timing: "night_1",
-            role: "Snake Charmer",
-            info: [{ timing: "night_1", role: "Seamstress", expression: "false" }],
-          },
-        ],
-      },
-      backend,
-    ).solveAll();
-    expect(worlds).toHaveLength(1);
-  });
   test("death-causing Acrobat and Gambler claims require the active healthy role", async () => {
     const acrobatWorlds = await buildFromDoc(
       {
@@ -4077,7 +4042,8 @@ describe("buildFromDoc", () => {
   test("a-clean-sweep uses Chambermaid info without asserting a Gambler outcome", async () => {
     const doc = loadDoc("a-clean-sweep.json");
     const bmrEvilRoles = ["Godfather", "Zombuul", "Pukka", "Shabaloth", "Po"];
-    expect(doc.script).toEqual(expect.arrayContaining(bmrEvilRoles));
+    const script = new Set<string>(doc.script);
+    expect(bmrEvilRoles.filter((role) => !script.has(role))).toEqual([]);
     expect(doc.claims.filter((claim) => bmrEvilRoles.includes(claim.type))).toEqual([]);
     expect(doc.script).not.toContain("Seamstress");
     expect(doc.script).not.toContain("Washerwoman");
@@ -4169,8 +4135,8 @@ describe("buildFromDoc", () => {
       ],
     });
 
-    expect(doc.claims.filter((claim) => claim.possibleActualRoles !== undefined)).toEqual([
-      expect.objectContaining({ name: "You", possibleActualRoles: ["Chambermaid"] }),
+    expect(doc.claims.filter((claim) => claim.possibleActualRoles !== undefined)).toMatchObject([
+      { name: "You", possibleActualRoles: ["Chambermaid"] },
     ]);
   }, 60_000);
 });

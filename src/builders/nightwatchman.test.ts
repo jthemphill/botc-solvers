@@ -149,7 +149,7 @@ test("renaming, duplicate reports, and redundant facts preserve Nightwatchman re
       claims: [...doc.claims, ...doc.claims],
       constraints: [...doc.constraints, ...doc.constraints],
     };
-    const renamed = JSON.parse(JSON.stringify(duplicated).replace(/\b([A-D])\b/g, "Player$1"));
+    const renamed = JSON.parse(JSON.stringify(duplicated).replace(/\b([A-D])\b/g, "Player$1")) as typeof doc;
     expect(await build(renamed).solveAll()).toHaveLength(shown === "C" ? 1 : 0);
   }
 });

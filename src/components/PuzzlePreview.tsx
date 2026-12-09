@@ -1,42 +1,55 @@
 import styles from "./PuzzlePreview.module.css";
 import { CircleHelp } from "lucide-react";
 import type { ReactNode } from "react";
-import { ROLE_CLASSES } from "../model/roleRegistry";
-import type { Claim, PuzzleDoc } from "../schema/puzzleDoc";
-import { canonicalRoleName } from "../state/scriptRoles";
+import { CHARACTERS, isCharacterName } from "../model/characters";
+import { type Claim, claimRoleName, positioned, type PuzzleConstraintDoc, type PuzzleDoc } from "../schema/puzzleDoc";
 import { CharacterTag, characterColor } from "./CharacterArt";
 import { PuzzleConventions } from "./ConstraintsEditor";
 import { baseSetup, hiddenRoles, SetupCountSummary } from "./HiddenRolesEditor";
 import { claimSummary, compactTimingLabel, timingLabel } from "./claimSummary";
 
-export function PlayerReports({ claims, player }: { claims: readonly Claim[]; player?: ReactNode }) {
-  const groups: { role: string; clues: string[] }[] = [];
-  for (const claim of claims) {
-    let role = canonicalRoleName(claim.type) ?? claim.type;
-    if (claim.alignment) role += ` (${claim.alignment})`;
-    if (claim.roleTiming) role += ` on ${timingLabel(claim.roleTiming)}`;
-    const summary = claimSummary(claim);
-    const timing = claim.timing && compactTimingLabel(claim.timing);
-    const clue = [
-      timing &&
-        !summary.startsWith(`${timing}:`) &&
-        !["Courtier", "Juggler", "Slayer", "Professor", "Virgin"].includes(claim.type) &&
-        timing,
-      summary,
-      claim.heardWidowCall && "Heard the Widow call",
-      claim.knownEvilTwin && `Twin with ${claim.knownEvilTwin}`,
-    ]
-      .filter(Boolean)
-      .join(" · ");
+/** The clues of consecutive claims that have the same heading. `first` is the position of the first claim. */
+type ReportGroup = { readonly first: number; readonly role: string; readonly clues: readonly string[] };
+
+/** The claim types whose summary gives the timing of the claim. */
+const TIMED_SUMMARIES: ReadonlySet<string> = new Set(["Courtier", "Juggler", "Slayer", "Professor", "Virgin"]);
+
+function reportHeading(claim: Claim): string {
+  const alignment = claim.alignment === undefined ? "" : ` (${claim.alignment})`;
+  const timing = claim.roleTiming === undefined ? "" : ` on ${timingLabel(claim.roleTiming)}`;
+  return `${claimRoleName(claim.type) ?? claim.type}${alignment}${timing}`;
+}
+
+function reportClue(claim: Claim): string {
+  const summary = claimSummary(claim);
+  const timing = claim.timing === undefined ? "" : compactTimingLabel(claim.timing);
+  const timed = summary.startsWith(`${timing}:`) || TIMED_SUMMARIES.has(claim.type);
+  return [
+    timed ? "" : timing,
+    summary,
+    claim.heardWidowCall === true ? "Heard the Widow call" : "",
+    claim.knownEvilTwin ? `Twin with ${claim.knownEvilTwin}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function reportGroups(claims: readonly Claim[]): readonly ReportGroup[] {
+  const groups: ReportGroup[] = [];
+  for (const [index, claim] of claims.entries()) {
+    const role = reportHeading(claim);
     const last = groups.at(-1);
-    if (last?.role === role) last.clues.push(clue);
-    else groups.push({ role, clues: [clue] });
+    if (last?.role === role) groups[groups.length - 1] = { ...last, clues: [...last.clues, reportClue(claim)] };
+    else groups.push({ first: index, role, clues: [reportClue(claim)] });
   }
-  if (!groups.length) groups.push({ role: "No claim", clues: [] });
-  return groups.map(({ role, clues }, i) => (
-    <small key={i}>
+  return groups.length > 0 ? groups : [{ first: 0, role: "No claim", clues: [] }];
+}
+
+export function PlayerReports({ claims, player }: { claims: readonly Claim[]; player?: ReactNode }) {
+  return reportGroups(claims).map(({ first, role, clues }) => (
+    <small key={first}>
       <span className={styles.reportHeading}>
-        {i === 0 && player}
+        {first === 0 && player}
         <strong>{role}</strong>
       </span>
       {clues.filter(Boolean).join(role.startsWith("Savant") ? "\n" : "; ")}
@@ -56,13 +69,13 @@ export function SheetReports({
   const split = Math.ceil(doc.players.length / 2);
   return (
     <div className={styles.reports} data-side={side}>
-      {doc.players.map((name, index) => {
+      {positioned(doc.players).map(({ key, index, entry: name }) => {
         const seatSide = index < split ? "right" : "left";
         if (side !== seatSide) return null;
         const claims = doc.claims.filter((claim) => claim.name === name);
         return (
           <button
-            key={index}
+            key={key}
             type="button"
             data-color={characterColor(claims.at(-1)?.type)}
             data-report={index}
@@ -86,67 +99,84 @@ export function SheetReports({
   );
 }
 
-export function SheetNotes({ doc }: { doc: PuzzleDoc }) {
+function missingSetupNote(doc: PuzzleDoc): string {
+  if (doc.setup === "atheist") return "Atheist puzzle rules apply.";
+  return doc.setup === "none" ? "Standard counts do not apply." : "No standard setup for this player count.";
+}
+
+function BaseSetupNotes({ doc }: { doc: PuzzleDoc }) {
   const counts = baseSetup(doc);
-  const groups = new Map<string, string[]>();
-  for (const role of hiddenRoles(doc)) {
-    const type = ROLE_CLASSES.get(role)?.characterType ?? "Other";
-    if (!groups.has(type)) groups.set(type, []);
-    groups.get(type)!.push(role);
-  }
   return (
-    <div className={styles.notes}>
-      <section>
-        <h3>
-          Base setup{" "}
-          {counts && (
-            <button
-              type="button"
-              aria-label="About base setup"
-              data-info
-              data-hint="These are the standard counts for this many seats. Character abilities may change them."
-            >
-              <CircleHelp size={15} aria-hidden="true" />
-            </button>
-          )}
-        </h3>
-        {counts ? (
-          <SetupCountSummary setupCounts={counts} />
-        ) : (
-          <p>
-            {doc.setup === "atheist"
-              ? "Atheist puzzle rules apply."
-              : doc.setup === "none"
-                ? "Standard counts do not apply."
-                : "No standard setup for this player count."}
-          </p>
+    <section>
+      <h3>
+        Base setup{" "}
+        {counts && (
+          <button
+            type="button"
+            aria-label="About base setup"
+            data-info
+            data-hint="These are the standard counts for this many seats. Character abilities may change them."
+          >
+            <CircleHelp size={15} aria-hidden="true" />
+          </button>
         )}
-        {doc.uniqueCharacters === false && <p>Characters can repeat.</p>}
-      </section>
-      <section aria-label="Potential hidden roles">
-        <h3>Potential hidden roles</h3>
-        {[...groups]
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([type, roles]) => (
-            <div key={type} className={styles.roles}>
-              <span>{type}</span>
-              {roles.map((role) => (
+      </h3>
+      {counts ? <SetupCountSummary setupCounts={counts} /> : <p>{missingSetupNote(doc)}</p>}
+      {doc.uniqueCharacters === false && <p>Characters can repeat.</p>}
+    </section>
+  );
+}
+
+/** The groups of hidden roles, in the sequence of the sheet. */
+const HIDDEN_ROLE_GROUPS = ["demon", "minion", "Other", "outsider", "townsfolk"] as const;
+
+function hiddenRoleGroup(role: string): (typeof HIDDEN_ROLE_GROUPS)[number] {
+  return isCharacterName(role) ? CHARACTERS[role].type : "Other";
+}
+
+function HiddenRoleNotes({ doc }: { doc: PuzzleDoc }) {
+  const roles = hiddenRoles(doc);
+  return (
+    <section aria-label="Potential hidden roles">
+      <h3>Potential hidden roles</h3>
+      {HIDDEN_ROLE_GROUPS.map((group) => {
+        const members = roles.filter((role) => hiddenRoleGroup(role) === group);
+        return (
+          members.length > 0 && (
+            <div key={group} className={styles.roles}>
+              <span>{group}</span>
+              {members.map((role) => (
                 <CharacterTag key={role} role={role} help />
               ))}
             </div>
-          ))}
-        {!groups.size && <p>No hidden roles selected.</p>}
-      </section>
+          )
+        );
+      })}
+      {roles.length === 0 && <p>No hidden roles selected.</p>}
+    </section>
+  );
+}
+
+function constraintKindLabel(kind: PuzzleConstraintDoc["kind"]): string {
+  if (kind === "assumption") return "Assumption";
+  return kind === "fact" ? "Fact" : "Constraint";
+}
+
+export function SheetNotes({ doc }: { doc: PuzzleDoc }) {
+  const constraints = positioned(doc.constraints ?? []);
+  return (
+    <div className={styles.notes}>
+      <BaseSetupNotes doc={doc} />
+      <HiddenRoleNotes doc={doc} />
       <section>
         <PuzzleConventions doc={doc} />
         {doc.noKillSinking && <p>Abilities never target dead players to kill.</p>}
       </section>
-      {!!doc.constraints?.length && (
+      {constraints.length > 0 && (
         <section className={styles.constraints}>
-          {doc.constraints.map(({ expression, kind, source }, i) => (
-            <p key={i}>
-              <strong>{kind === "assumption" ? "Assumption" : kind === "fact" ? "Fact" : "Constraint"}</strong> ·{" "}
-              {expression}
+          {constraints.map(({ key, entry: { expression, kind, source } }) => (
+            <p key={key}>
+              <strong>{constraintKindLabel(kind)}</strong> · {expression}
               {source && ` (${source})`}
             </p>
           ))}

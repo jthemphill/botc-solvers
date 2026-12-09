@@ -57,6 +57,7 @@
     "typescript/prefer-readonly": "error",
 
     "import/no-cycle": "error",
+    "import/no-unassigned-import": ["error", { "allow": ["**/*.css"] }],
     "import/no-duplicates": "error",
     "import/no-default-export": "error",
     "import/no-mutable-exports": "error",
@@ -97,6 +98,9 @@
         "max-lines": "off",
         "max-lines-per-function": "off",
         "max-nested-callbacks": "off",
+        "no-await-in-loop": "off",
+        "unicorn/consistent-function-scoping": "off",
+        "oxc/no-map-spread": "off",
         "typescript/no-non-null-assertion": "off",
         "typescript/no-unsafe-type-assertion": "off"
       }

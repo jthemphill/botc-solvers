@@ -99,19 +99,15 @@ import doc_95_daylight_saving_time from "./puzzle-95-daylight-saving-time.json";
 import doc_96_goon_with_the_wind from "./puzzle-96-goon-with-the-wind.json";
 import doc_a_clean_sweep from "./a-clean-sweep.json";
 
-export interface PuzzleExample {
+export type PuzzleExample = {
   readonly id: string;
   readonly label: string;
   readonly data: { readonly players: readonly string[]; readonly script: readonly string[] };
-}
+};
 
 function titleOf(data: unknown): string | undefined {
-  return typeof data === "object" &&
-    data !== null &&
-    "title" in data &&
-    typeof (data as { readonly title?: unknown }).title === "string"
-    ? (data as { readonly title: string }).title
-    : undefined;
+  if (typeof data !== "object" || data === null || !("title" in data)) return undefined;
+  return typeof data.title === "string" ? data.title : undefined;
 }
 
 const PUZZLE_DOCS = [

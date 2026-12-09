@@ -1,6 +1,17 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import type { Claim, PuzzleDoc, TimelineEventDoc } from "../../src/schema/puzzleDoc";
+import { BLOCK_KINDS, type Field, type Fields, type Kind } from "../../src/schema/claimField";
+import { SHARED_FIELDS } from "../../src/schema/claimSpec";
+import {
+  type Claim,
+  type FieldRecord,
+  isRecord,
+  listOf,
+  type PuzzleDoc,
+  reportFields,
+  type TimelineEventDoc,
+  typeOf,
+} from "../../src/schema/puzzleDoc";
 
 export async function openBlank(page: Page) {
   await page.goto("/");
@@ -42,13 +53,13 @@ export async function enterPuzzle(page: Page, doc: PuzzleDoc) {
 export function comparableDoc(doc: PuzzleDoc) {
   return {
     ...doc,
-    script: [...doc.script].sort(),
+    script: doc.script.toSorted(),
     claims: doc.claims.map((claim) =>
       claim.possibleActualRoles === undefined
         ? claim
-        : { ...claim, possibleActualRoles: [...claim.possibleActualRoles].sort() },
+        : { ...claim, possibleActualRoles: claim.possibleActualRoles.toSorted() },
     ),
-    timeline: doc.timeline?.map((event) => ({ ...event, players: [...event.players].sort() })),
+    timeline: doc.timeline?.map((event) => ({ ...event, players: event.players.toSorted() })),
   };
 }
 
@@ -79,18 +90,12 @@ export async function setTimeline(page: Page, timeline: readonly TimelineEventDo
     const details = page.locator(".timeline-event-details");
     await details.getByLabel("Cause").selectOption(event.type);
     await details.getByLabel("Timing").selectOption(event.timing);
+    // A night death lists each player that died. Each other event has one player.
+    const dead = event.type === "nightDeath" ? event.players : event.players.slice(0, 1);
+    const alive = event.type === "nightDeath" ? players.filter((player) => !dead.includes(player)) : [];
     const playerPicker = details.locator(".timeline-detail-players");
-    if (event.type === "nightDeath") {
-      for (const player of event.players) await playerPicker.getByLabel(player, { exact: true }).check();
-      for (const player of players) {
-        if (event.players.includes(player)) continue;
-        const checkbox = playerPicker.getByLabel(player, { exact: true });
-        if (await checkbox.isChecked()) await checkbox.uncheck();
-      }
-    } else {
-      const player = event.players[0];
-      if (player !== undefined) await playerPicker.getByLabel(player, { exact: true }).check();
-    }
+    for (const player of dead) await playerPicker.getByLabel(player, { exact: true }).check();
+    for (const player of alive) await playerPicker.getByLabel(player, { exact: true }).uncheck();
     if (event.caller !== undefined) {
       await details.getByLabel("Caller").selectOption(event.caller);
     }
@@ -100,402 +105,196 @@ export async function setTimeline(page: Page, timeline: readonly TimelineEventDo
   }
 }
 
-export async function addAndFillClaims(page: Page, claims: readonly Claim[]) {
-  if (!claims.length) return;
-  await showSection(page, "Players & claims");
-  const panel = claimsPanel(page);
+async function setScript(page: Page, script: readonly string[]) {
+  if (script.length === 0) return;
+  await showSection(page, "Character script");
+  await page.getByRole("button", { name: "Choose hidden roles" }).click();
+  const picker = page.getByRole("dialog", { name: "Choose hidden roles" });
+  for (const role of script) await picker.getByRole("checkbox", { name: role, exact: true }).check();
+  await picker.getByRole("button", { name: "Close hidden role picker" }).click();
+}
 
-  for (const claim of claims) {
-    const firstClaim = page.getByLabel(`Claim for ${claim.name}`, { exact: true });
-    if (await firstClaim.count()) {
-      await firstClaim.fill(claim.type);
-      if (await firstClaim.count()) await firstClaim.press("Enter");
-    } else {
-      await selectPlayerClaims(page, claim.name);
-      const extra = panel.locator(".inline-add-report");
-      if (!(await extra.evaluate((element) => (element as HTMLDetailsElement).open)))
-        await extra.locator("summary").click();
-      await panel.getByLabel("Claim type", { exact: true }).fill(claim.type);
-      await panel.getByLabel("Claim type", { exact: true }).press("Enter");
-      await panel.getByRole("button", { name: "+ Add claim" }).click();
-    }
-    const blocks = panel.locator(":scope .selected-claims > .claim-block");
-    await fillClaim(blocks.last(), claim);
-  }
+async function setRules(page: Page, doc: PuzzleDoc) {
+  const changes = [
+    { label: "Use standard setup counts", checked: false, needed: doc.setup === "none" },
+    { label: "Atheist puzzle rules", checked: true, needed: doc.setup === "atheist" },
+    { label: "Unique actual characters", checked: false, needed: doc.uniqueCharacters === false },
+    { label: "Abilities never target dead players to kill", checked: true, needed: doc.noKillSinking === true },
+  ].filter((change) => change.needed);
+  if (changes.length === 0) return;
+  await showSection(page, "Rules & constraints");
+  const advanced = page.locator("details.advanced-puzzle-rules");
+  await advanced.locator("summary").click();
+  for (const { label, checked } of changes) await advanced.getByLabel(label).setChecked(checked);
 }
 
 async function setRoleUniverseAndRules(page: Page, doc: PuzzleDoc) {
-  if (doc.script.length) {
-    await showSection(page, "Character script");
-    await page.getByRole("button", { name: "Choose hidden roles" }).click();
-    const picker = page.getByRole("dialog", { name: "Choose hidden roles" });
-    for (const role of doc.script) await picker.getByRole("checkbox", { name: role, exact: true }).check();
-    await picker.getByRole("button", { name: "Close hidden role picker" }).click();
-  }
-
-  if (doc.setup === "none" || doc.setup === "atheist" || doc.uniqueCharacters === false || doc.noKillSinking === true) {
-    await showSection(page, "Rules & constraints");
-    const advanced = page.locator("details.advanced-puzzle-rules");
-    await advanced.locator("summary").click();
-    if (doc.setup === "none") await advanced.getByLabel("Use standard setup counts").uncheck();
-    if (doc.setup === "atheist") await advanced.getByLabel("Atheist puzzle rules").check();
-    if (doc.uniqueCharacters === false) await advanced.getByLabel("Unique actual characters").uncheck();
-    if (doc.noKillSinking === true) await advanced.getByLabel("Abilities never target dead players to kill").check();
-  }
+  await setScript(page, doc.script);
+  await setRules(page, doc);
 }
+
+/** Runs the action for each item, one item at a time. Actions on one page cannot run at the same time. */
+async function inSequence<T>(items: readonly T[], action: (item: T, index: number) => Promise<void>) {
+  for (const [index, item] of items.entries()) await action(item, index);
+}
+
+async function openDetails(details: Locator) {
+  if (!(await details.evaluate((element) => element.hasAttribute("open")))) await details.locator("summary").click();
+}
+
+export async function addAndFillClaims(page: Page, claims: readonly Claim[]) {
+  if (claims.length === 0) return;
+  await showSection(page, "Players & claims");
+  await inSequence(claims, (claim) => addAndFillClaim(page, claim));
+}
+
+async function addAndFillClaim(page: Page, claim: Claim) {
+  const panel = claimsPanel(page);
+  const firstClaim = page.getByLabel(`Claim for ${claim.name}`, { exact: true });
+  if ((await firstClaim.count()) > 0) {
+    await firstClaim.fill(claim.type);
+    if ((await firstClaim.count()) > 0) await firstClaim.press("Enter");
+  } else {
+    await selectPlayerClaims(page, claim.name);
+    await openDetails(panel.locator(".inline-add-report"));
+    await panel.getByLabel("Claim type", { exact: true }).fill(claim.type);
+    await panel.getByLabel("Claim type", { exact: true }).press("Enter");
+    await panel.getByRole("button", { name: "+ Add claim" }).click();
+  }
+  await fillClaim(panel.locator(":scope .selected-claims > .claim-block").last(), claim);
+}
+
+const { source, roleTiming, alignment, possibleActualRoles, nightwatchmanPings, heardWidowCall, knownEvilTwin } =
+  SHARED_FIELDS;
+/** The shared fields that the form shows in the advanced part of a claim. */
+const ADVANCED_FIELDS = { roleTiming, alignment, source, possibleActualRoles };
 
 async function fillClaim(block: Locator, claim: Claim) {
-  if (claim.roleTiming) {
-    const advanced = block.locator("details.advanced-claim-fields");
-    if (!(await advanced.evaluate((element) => element.hasAttribute("open"))))
-      await advanced.locator("summary").click();
-    await advanced.getByLabel("Character claim refers to").selectOption(claim.roleTiming);
-  }
-  switch (claim.type) {
-    case "Assassin":
-      if (claim.target !== undefined) await selectField(block, "Kill target", claim.target);
-      if (claim.timing !== undefined) await selectField(block, "Action timing", claim.timing);
-      break;
-    case "Acrobat":
-      for (const [index, choice] of (claim.choices ?? []).entries()) {
-        await block.getByRole("button", { name: "+ Add choice" }).click();
-        if (choice.timing !== undefined) await selectField(block, "Choice timing", choice.timing, index);
-        await selectField(block, "Chosen player", choice.player, index);
-        if (choice.died) await checkboxField(block, "Died", index).check();
-      }
-      break;
-    case "Investigator":
-      if (claim.role !== undefined) await fillRoleField(block, "Minion role", claim.role);
-      await checkPlayers(block, "Among", claim.among);
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Librarian":
-      if (claim.role !== undefined) await fillRoleField(block, "Role", claim.role);
-      await checkPlayers(block, "Among", claim.among ?? []);
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Washerwoman":
-      if (claim.role !== undefined) await fillRoleField(block, "Role", claim.role);
-      await checkPlayers(block, "Among", claim.among);
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Chambermaid":
-      for (const [index, check] of (claim.checks ?? []).entries()) {
-        await block.getByRole("button", { name: "+ Add check" }).click();
-        await selectField(block, "Left", check.left, index);
-        await selectField(block, "Right", check.right, index);
-        await fillField(block, "Count", String(check.count), index);
-        if (check.timing !== undefined) await selectField(block, "Timing", check.timing, index);
-      }
-      break;
-    case "Chef":
-      if (claim.count !== undefined) await fillField(block, "Count", String(claim.count));
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Empath":
-      if (claim.count !== undefined) await fillField(block, "Count", String(claim.count));
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Exorcist":
-      for (const [index, choice] of (claim.choices ?? []).entries()) {
-        await block.getByRole("button", { name: "+ Add choice" }).click();
-        if (choice.timing !== undefined) await selectField(block, "Choice timing", choice.timing, index);
-        await selectField(block, "Chosen player", choice.player, index);
-      }
-      break;
-    case "Innkeeper":
-      for (const [index, choice] of (claim.choices ?? []).entries()) {
-        await block.getByRole("button", { name: "+ Add choice" }).click();
-        if (choice.timing !== undefined) await selectField(block, "Choice timing", choice.timing, index);
-        await checkPlayers(block, "Protected players", choice.players, index);
-      }
-      break;
-    case "Goon":
-      for (const [index, entry] of (claim.alignments ?? []).entries()) {
-        await block.getByRole("button", { name: "+ Add alignment" }).click();
-        await selectField(block, "Alignment timing", entry.timing, index);
-        await selectField(block, "Reported alignment", entry.alignment, index);
-      }
-      break;
-    case "Devil's Advocate":
-      for (const [index, choice] of (claim.choices ?? []).entries()) {
-        await block.getByRole("button", { name: "+ Add choice" }).click();
-        if (choice.timing !== undefined) await selectField(block, "Choice timing", choice.timing, index);
-        await selectField(block, "Protected player", choice.player, index);
-      }
-      break;
-    case "Godfather":
-      for (const role of claim.outsiderRoles ?? []) await addRoleToList(block, "Godfather known Outsiders", role);
-      for (const [index, choice] of (claim.choices ?? []).entries()) {
-        await block.getByRole("button", { name: "+ Add choice" }).click();
-        if (choice.timing !== undefined) await selectField(block, "Choice timing", choice.timing, index);
-        await selectField(block, "Revenge target", choice.player, index);
-      }
-      break;
-    case "Grandmother":
-      if (claim.grandchild !== undefined) await selectField(block, "Grandchild", claim.grandchild);
-      if (claim.role !== undefined) await fillRoleField(block, "Grandchild role", claim.role);
-      break;
-    case "Sailor":
-      for (const [index, choice] of (claim.choices ?? []).entries()) {
-        await block.getByRole("button", { name: "+ Add choice" }).click();
-        if (choice.timing !== undefined) await selectField(block, "Choice timing", choice.timing, index);
-        await selectField(block, "Drinking partner", choice.player, index);
-      }
-      break;
-    case "Moonchild":
-      if (claim.chosen !== undefined) await selectField(block, "Chosen player", claim.chosen);
-      if (claim.timing !== undefined) await selectField(block, "Choice timing", claim.timing);
-      break;
-    case "Flowergirl":
-      for (const [index, vote] of (claim.votes ?? []).entries()) {
-        await block.getByRole("button", { name: "+ Add vote" }).click();
-        await selectField(block, "Vote timing", vote.timing, index);
-        await checkPlayers(block, "Voters", vote.voters, index);
-        await selectField(block, "Demon voted", vote.demonVoted ? "true" : "false", index);
-      }
-      break;
-    case "FortuneTeller":
-      for (const [index, check] of claim.checks.entries()) {
-        await block.getByRole("button", { name: "+ Add check" }).click();
-        await selectField(block, "Left", check.left, index);
-        await selectField(block, "Right", check.right, index);
-        if (check.yes) await checkboxField(block, "Saw demon", index).check();
-        if (check.timing !== undefined) await selectField(block, "Timing", check.timing, index);
-      }
-      break;
-    case "Undertaker":
-      if (claim.player !== undefined) await selectField(block, "Executed player", claim.player);
-      if (claim.role !== undefined) await fillRoleField(block, "Role learned", claim.role);
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Noble":
-      await checkPlayers(block, "One evil among", claim.oneEvilAmong ?? []);
-      break;
-    case "Steward":
-      if (claim.goodPlayer !== undefined) await selectField(block, "Good player", claim.goodPlayer);
-      break;
-    case "Knight":
-      await checkPlayers(block, "No demon among", claim.noDemonAmong);
-      break;
-    case "Seamstress":
-      if (claim.among.length > 0) {
-        await selectField(block, "Left", claim.among[0] ?? "");
-        await selectField(block, "Right", claim.among[1] ?? "");
-      }
-      if (claim.aligned !== undefined) await selectField(block, "Same alignment", claim.aligned ? "same" : "different");
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Juggler":
-      if (claim.correctCount !== undefined) await fillField(block, "Correct count", String(claim.correctCount));
-      for (const [player, role] of Object.entries(claim.guesses)) {
-        await fillRoleInput(block.getByLabel(`${player} Juggler guessed role`), role);
-      }
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Dreamer":
-      if (claim.player !== undefined) await selectField(block, "Player checked", claim.player);
-      for (const role of claim.roles) await addRoleToList(block, "Dreamer possible roles", role);
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Shugenja":
-      if (claim.evilDirection !== undefined) await selectField(block, "Evil direction", claim.evilDirection);
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Clockmaker":
-      if (claim.distance !== undefined) await fillField(block, "Demon-minion distance", String(claim.distance));
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Courtier":
-      if (claim.role !== undefined) await fillRoleField(block, "Chosen role", claim.role);
-      if (claim.timing !== undefined) await selectField(block, "Choice timing", claim.timing);
-      for (let index = 1; index < (claim.drunkTimings ?? []).length; index += 1) {
-        await block.getByRole("button", { name: "+ Add timing" }).click();
-      }
-      for (const [index, timing] of (claim.drunkTimings ?? []).entries()) {
-        await selectField(block, "Drunk timing", timing, index);
-      }
-      break;
-    case "Mathematician":
-      for (const [index, entry] of (claim.malfunctions ?? []).entries()) {
-        await block.getByRole("button", { name: "+ Add count" }).click();
-        await selectField(block, "Timing", entry.timing, index);
-        await fillField(block, "Malfunctions", String(entry.count), index);
-      }
-      break;
-    case "Town Crier":
-      for (const [index, check] of claim.checks.entries()) {
-        await block.getByRole("button", { name: "+ Add check" }).click();
-        await selectField(block, "Timing", check.timing, index);
-        await checkPlayers(block, "Nominators", check.nominators, index);
-        if (check.minionNominated) await block.getByLabel("Minion nominated").nth(index).check();
-      }
-      break;
-    case "Ravenkeeper":
-      if (claim.player !== undefined) await selectField(block, "Player seen", claim.player);
-      if (claim.role !== undefined) await fillRoleField(block, "Role seen", claim.role);
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Sage":
-      await checkPlayers(block, "Demon among", claim.demonAmong ?? []);
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Professor":
-      if (claim.target !== undefined) await selectField(block, "Resurrection target", claim.target);
-      if (claim.timing !== undefined) await selectField(block, "Action timing", claim.timing);
-      break;
-    case "Slayer":
-      if (claim.target !== undefined) await selectField(block, "Shot player", claim.target);
-      if (claim.timing !== undefined) await selectField(block, "Shot timing", claim.timing);
-      if (claim.killed !== undefined) await selectField(block, "Target died", claim.killed ? "yes" : "no");
-      break;
-    case "Snake Charmer":
-      for (const [index, check] of claim.checks.entries()) {
-        await block.getByRole("button", { name: "+ Add check" }).click();
-        await selectField(block, "Checked player", check.player, index);
-        await selectField(block, "Is Demon", check.demon ? "yes" : "no", index);
-        await selectField(block, "Timing", check.timing, index);
-      }
-      break;
-    case "VillageIdiot":
-      for (const [index, check] of claim.checks.entries()) {
-        await block.getByRole("button", { name: "+ Add check" }).click();
-        if (check.timing !== undefined) await selectField(block, "Timing", check.timing, index);
-        await selectField(block, "Checked player", check.player, index);
-        await block
-          .getByLabel(check.good ? "Good" : "Evil")
-          .nth(index)
-          .check();
-      }
-      break;
-    case "Balloonist":
-      for (const [index, pair] of claim.differentCharacterTypePairs.entries()) {
-        await block.getByRole("button", { name: "+ Add pair" }).click();
-        const row = block
-          .locator("xpath=.//*[contains(concat(' ', normalize-space(@class), ' '), ' row ')][count(.//select) >= 2]")
-          .nth(index);
-        await row.locator("select").nth(0).selectOption(pair[0]);
-        await row.locator("select").nth(1).selectOption(pair[1]);
-      }
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Savant":
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      for (const [index, option] of (claim.statements[0]?.options ?? []).entries()) {
-        await block.locator(".statement-block textarea").nth(index).fill(option);
-      }
-      break;
-    case "Gambler":
-      for (const [index, guess] of (claim.guesses ?? []).entries()) {
-        await block.getByRole("button", { name: "+ Add guess" }).click();
-        await selectField(block, "Player", guess.player, index);
-        await fillRoleField(block, "Role", guess.role, index);
-        if (guess.timing !== undefined) await selectField(block, "Timing", guess.timing, index);
-      }
-      break;
-    case "Princess":
-      for (const [index, nomination] of (claim.nominations ?? []).entries()) {
-        await block.getByRole("button", { name: "+ Add nomination" }).click();
-        if (nomination.timing !== undefined) await selectField(block, "Nomination timing", nomination.timing, index);
-        await selectField(block, "Nominated player", nomination.player, index);
-      }
-      break;
-    case "Prodigy":
-      for (const [index, check] of (claim.checks ?? []).entries()) {
-        await block.getByRole("button", { name: "+ Add check" }).click();
-        if (check.timing !== undefined) await selectField(block, "Check timing", check.timing, index);
-        await selectField(block, "Chosen player", check.chosen, index);
-        await selectField(block, "Learned player", check.learned, index);
-      }
-      break;
-    case "Puzzlemaster":
-      for (const [index, guess] of (claim.guesses ?? []).entries()) {
-        await block.getByRole("button", { name: "+ Add guess" }).click();
-        if (guess.timing !== undefined) await selectField(block, "Guess timing", guess.timing, index);
-        await selectField(block, "Guessed drunk", guess.player, index);
-        await selectField(block, "Learned Demon", guess.learnedDemon, index);
-      }
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Gossip":
-      for (const [index, statement] of (claim.statements ?? []).entries()) {
-        await block.getByRole("button", { name: "+ Add statement" }).click();
-        if (statement.timing !== undefined) await selectField(block, "Timing", statement.timing, index);
-        await fillField(block, "Statement", statement.expression, index);
-      }
-      break;
-    case "Oracle":
-      if (claim.count !== undefined) await fillField(block, "Dead evil count", String(claim.count));
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Philosopher":
-      if (claim.role !== undefined) await fillRoleField(block, "Chosen role", claim.role);
-      if (claim.timing !== undefined) await selectField(block, "Choice timing", claim.timing);
-      if (claim.gained !== undefined) {
-        await block.getByRole("button", { name: "+ Add gained ability report" }).click();
-        await fillClaim(block.getByRole("group", { name: "Gained ability" }), {
-          ...claim.gained,
-          name: claim.name,
-        } as Claim);
-      }
-      break;
-    case "Legionary":
-      for (const [index, entry] of (claim.counts ?? []).entries()) {
-        await block.getByRole("button", { name: "+ Add count" }).click();
-        await fillField(block, "Living evil", String(entry.count), index);
-        if (entry.timing !== undefined) await selectField(block, "Timing", entry.timing, index);
-      }
-      break;
-    case "Klutz":
-      if (claim.chosen !== undefined) await selectField(block, "Chosen player", claim.chosen);
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Virgin":
-      if (claim.nominator !== undefined) await selectField(block, "Nominator", claim.nominator);
-      if (claim.executed !== undefined)
-        await selectField(block, "Nominator executed", claim.executed ? "true" : "false");
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Nightwatchman":
-      if (claim.chosen !== undefined) await selectField(block, "Chosen player", claim.chosen);
-      if (claim.learned !== undefined) await selectField(block, "Learned", claim.learned ? "true" : "false");
-      if (claim.confirmedByChosen === true) await checkboxField(block, "Confirmed by chosen").check();
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    case "Artist":
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-    default:
-      if (claim.timing !== undefined) await selectField(block, "Timing", claim.timing);
-      break;
-  }
-
-  for (const role of claim.possibleActualRoles ?? []) await addAdvancedRole(block, role);
-  if (claim.alignment !== undefined) {
-    await openAdvancedFields(block);
-    await selectField(block, "Claimed alignment", claim.alignment);
-  }
-  if (claim.source !== undefined) {
-    await openAdvancedFields(block);
-    await block.getByLabel("Claim source").fill(claim.source);
-  }
-  for (const [index, ping] of (claim.nightwatchmanPings ?? []).entries()) {
-    await block.getByRole("button", { name: "+ Add received Nightwatchman signal" }).click();
-    await selectField(block, "Learned Nightwatchman", ping.player, index);
-    await selectField(block, "Signal timing", ping.timing, index);
-  }
-  if (claim.heardWidowCall === true) await block.getByLabel("Heard the Widow's call").check();
-  if (claim.knownEvilTwin !== undefined) await selectField(block, "Known Evil Twin", claim.knownEvilTwin);
-  if (claim.type === "Artist") await fillArtistInfo(block, claim.info ?? []);
+  const record: FieldRecord = claim;
+  if (Object.keys(ADVANCED_FIELDS).some((key) => record[key] !== undefined))
+    await openDetails(block.locator("details.advanced-claim-fields"));
+  await fillRecord(block, ADVANCED_FIELDS, claim);
+  await fillRecord(block, reportFields(claim.type), claim);
+  await fillRecord(block, { nightwatchmanPings, heardWidowCall, knownEvilTwin }, claim);
 }
 
-async function fillArtistInfo(block: Locator, info: NonNullable<Claim["info"]>) {
-  for (const [index, entry] of info.entries()) {
-    await block.getByRole("button", { name: "+ Add info" }).click();
-    const statementBlock = block.locator(".statement-block").filter({ hasText: "Info" });
-    if (entry.timing !== undefined) await selectField(statementBlock, "Timing", entry.timing, index);
-    if (entry.expression !== undefined) await fillField(statementBlock, "Expression", entry.expression, index);
+/** The control of one field: the part of the form, the key and the spec of the field, and the row number. */
+type Target<K extends Kind> = {
+  readonly scope: Locator;
+  readonly key: string;
+  readonly field: Field<K>;
+  readonly index: number;
+};
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function strings(value: unknown): string[] {
+  return listOf(value).filter((entry) => typeof entry === "string");
+}
+
+/** Returns the block of a field that the form shows without a label. */
+function blockOf({ scope, key, index }: Target<Kind>): Locator {
+  return scope.locator(`[data-field="${key}"]`).nth(index);
+}
+
+function selectValue({ scope, field, index }: Target<Kind>, value: unknown) {
+  return selectField(scope, field.label ?? "", text(value), index);
+}
+
+function fillValue({ scope, field, index }: Target<Kind>, value: unknown) {
+  return fillField(scope, field.label ?? "", text(value), index);
+}
+
+async function fillPair({ scope, field, index }: Target<"pair">, value: unknown) {
+  const [left, right] = strings(value);
+  if (left === undefined || right === undefined) return;
+  await selectField(scope, field.label ?? "", left, index);
+  await selectField(scope, field.second, right, index);
+}
+
+async function fillPairs(target: Target<"pairs">, value: unknown) {
+  const block = blockOf(target);
+  await inSequence(listOf(value).map(strings), async ([left = "", right = ""], row) => {
+    await block.getByRole("button", { name: "+ Add pair", exact: true }).click();
+    const selects = block.locator(".row").nth(row).locator("select");
+    await selects.nth(0).selectOption(left);
+    await selects.nth(1).selectOption(right);
+  });
+}
+
+async function fillBoolean({ scope, field, index }: Target<"boolean">, value: unknown) {
+  if (field.tiles === true) {
+    const option = field.options?.[value === true ? 0 : 1] ?? text(value);
+    await scope.getByLabel(option, { exact: true }).nth(index).check();
+  } else if (field.options !== undefined) {
+    await selectField(scope, field.label ?? "", text(value), index);
+  } else if (value === true) {
+    await checkboxField(scope, field.label ?? "", index).check();
   }
+}
+
+/** Fills a list of timings or of expressions. The form can show entries before the first click on the add button. */
+async function fillEntries(target: Target<"timings" | "expressions">, value: unknown, fillEntry: typeof fillField) {
+  const block = blockOf(target);
+  const entries = strings(value);
+  const missing = entries.length - (await block.locator(":scope > .field-grid").count());
+  const add = block.getByRole("button", { name: `+ Add ${target.field.item}`, exact: true });
+  await inSequence(Array.from({ length: Math.max(missing, 0) }), () => add.click());
+  await inSequence(entries, (entry, entryIndex) => fillEntry(block, target.field.label ?? "", entry, entryIndex));
+}
+
+async function fillRows(target: Target<"rows">, value: unknown) {
+  const block = blockOf(target);
+  const { fields, item, add } = target.field;
+  await inSequence(listOf(value).filter(isRecord), async (row, rowIndex) => {
+    if (item !== undefined) await block.getByRole("button", { name: `+ Add ${add ?? item}`, exact: true }).click();
+    await fillRecord(block, fields, row, rowIndex);
+  });
+}
+
+async function fillGained({ scope }: Target<"gained">, value: unknown) {
+  if (!isRecord(value)) return;
+  await scope.getByRole("button", { name: "+ Add gained ability report" }).click();
+  await fillRecord(scope.getByRole("group", { name: "Gained ability" }), reportFields(typeOf(value)), value);
+}
+
+/** Enters the value of a field of each kind in the control of the field. */
+const FILL: { readonly [K in Kind]: (target: Target<K>, value: unknown) => Promise<void> } = {
+  player: selectValue,
+  players: ({ scope, field, index }, value) => checkPlayers(scope, field.label ?? "", strings(value), index),
+  pair: fillPair,
+  pairs: fillPairs,
+  role: ({ scope, field, index }, value) => fillRoleField(scope, field.label ?? "", text(value), index),
+  roles: ({ scope, field }, value) =>
+    inSequence(strings(value), (role) => addRoleToList(scope, field.aria ?? field.label ?? "", role)),
+  guesses: ({ scope }, value) =>
+    inSequence(Object.entries(isRecord(value) ? value : {}), ([player, role]) =>
+      fillRoleInput(scope.getByLabel(`${player} Juggler guessed role`), text(role)),
+    ),
+  timing: selectValue,
+  timings: (target, value) => fillEntries(target, value, selectField),
+  text: fillValue,
+  expression: fillValue,
+  expressions: (target, value) => fillEntries(target, value, fillField),
+  number: fillValue,
+  boolean: fillBoolean,
+  enum: selectValue,
+  rows: fillRows,
+  gained: fillGained,
+};
+
+function fillTarget<K extends Kind>(target: Target<K>, value: unknown): Promise<void> {
+  return FILL[target.field.kind](target, value);
+}
+
+/** Enters each value of the record that has a control. `index` is the row number of the record in `scope`. */
+async function fillRecord(scope: Locator, fields: Fields, record: FieldRecord, index = 0) {
+  await inSequence(Object.entries(fields), async ([key, field]) => {
+    const shown = field.label !== undefined || BLOCK_KINDS.has(field.kind);
+    if (shown && record[key] !== undefined) await fillTarget({ scope, key, field, index }, record[key]);
+  });
 }
 
 export async function setCustomConstraints(page: Page, doc: PuzzleDoc) {
@@ -516,9 +315,7 @@ export async function exportPuzzleDoc(page: Page): Promise<PuzzleDoc> {
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export JSON" }).click();
   const download = await downloadPromise;
-  const path = await download.path();
-  if (path === null) throw new Error("Export download did not produce a local file");
-  return JSON.parse(readFileSync(path, "utf8")) as PuzzleDoc;
+  return JSON.parse(readFileSync(await download.path(), "utf8")) as PuzzleDoc;
 }
 
 export function claimsPanel(page: Page): Locator {
@@ -565,18 +362,7 @@ function checkboxField(scope: Locator, label: string, index = 0): Locator {
 
 export async function checkPlayers(scope: Locator, label: string, players: readonly string[], index = 0) {
   const root = fieldRoot(scope, label, index);
-  for (const player of players) await root.getByLabel(player, { exact: true }).check();
-}
-
-async function addAdvancedRole(block: Locator, role: string) {
-  await openAdvancedFields(block);
-  await addRoleToList(block, "Possible actual roles", role);
-}
-
-async function openAdvancedFields(block: Locator) {
-  const details = block.locator("details.advanced-claim-fields");
-  const open = await details.evaluate((element) => (element as HTMLDetailsElement).open);
-  if (!open) await details.locator("summary").click();
+  await inSequence(players, (player) => root.getByLabel(player, { exact: true }).check());
 }
 
 export async function addRoleToList(scope: Locator, label: string, role: string) {
@@ -587,7 +373,7 @@ export async function addRoleToList(scope: Locator, label: string, role: string)
 }
 
 async function control(root: Locator, selector: string): Promise<Locator> {
-  if (await root.evaluate((element, selector) => element.matches(selector), selector)) return root;
+  if (await root.evaluate((element, css) => element.matches(css), selector)) return root;
   return root.locator(selector).first();
 }
 

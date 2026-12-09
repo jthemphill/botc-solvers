@@ -3,7 +3,7 @@
   "compilerOptions": {
     "composite": true,
     "lib": ["ES2023"],
-    "types": ["bun-types"],
+    "types": ["bun"],
     "resolveJsonModule": true,
     "allowSyntheticDefaultImports": true,
     "noEmit": true

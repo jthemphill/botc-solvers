@@ -11,7 +11,7 @@ function scenario(noKillSinking = false, protectedTarget = false) {
   const roles = { A: "Po", B: "Chef", C: "Empath", D: "Gambler", E: protectedTarget ? "Soldier" : "Steward" };
   return {
     players: Object.keys(roles),
-    script: [...Object.values(roles)],
+    script: Object.values(roles),
     setup: "none",
     noKillSinking,
     constraints: Object.entries(roles).map(([p, r]) => ({ expression: `${p}.initial_role == ${r}` })),

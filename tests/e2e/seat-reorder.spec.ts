@@ -34,15 +34,17 @@ test("reorders seats by dragging one player token onto another", async ({ page }
   await expect
     .poll(() =>
       page.evaluate(
-        ({ start, middle, end }) => {
-          const chart = document.querySelector<HTMLElement>(".seating-chart");
-          const second = chart?.querySelector<HTMLElement>('[data-seat-index="1"]')?.getBoundingClientRect();
-          const third = chart?.querySelector<HTMLElement>('[data-seat-index="2"]')?.getBoundingClientRect();
-          const placeholder = chart?.querySelector<HTMLElement>(".seat-drop-placeholder")?.getBoundingClientRect();
-          if (!second || !third || !placeholder) return false;
-          const closeTo = (rect: DOMRect, point: { x: number; y: number }) =>
-            Math.abs(rect.x + rect.width / 2 - point.x) < 2 && Math.abs(rect.y + rect.height / 2 - point.y) < 2;
-          return closeTo(second, start) && closeTo(third, middle) && closeTo(placeholder, end);
+        (targets) => {
+          const closeTo = (selector: string, point: { x: number; y: number }) => {
+            const rect = document.querySelector(`.seating-chart ${selector}`)?.getBoundingClientRect();
+            if (rect === undefined) return false;
+            return Math.abs(rect.x + rect.width / 2 - point.x) < 2 && Math.abs(rect.y + rect.height / 2 - point.y) < 2;
+          };
+          return (
+            closeTo('[data-seat-index="1"]', targets.start) &&
+            closeTo('[data-seat-index="2"]', targets.middle) &&
+            closeTo(".seat-drop-placeholder", targets.end)
+          );
         },
         { start, middle, end },
       ),

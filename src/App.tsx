@@ -15,15 +15,20 @@ import { ImportExportBar } from "./components/ImportExportBar";
 import { PuzzleHeader } from "./components/PuzzleHeader";
 import { Tooltips } from "./components/Tooltips";
 import { ResultsView } from "./components/ResultsView";
-import { PuzzleWorkspace, type WorkspacePage, editorSection } from "./components/SeatingChartEditor";
-import { puzzleState, reducer, type PuzzleState } from "./state/puzzleDoc";
+import {
+  PuzzleWorkspace,
+  editorSection,
+  type EditorSection,
+  type WorkspacePage,
+} from "./components/SeatingChartEditor";
+import type { PuzzleDoc } from "./schema/puzzleDoc";
+import { puzzleState, reducer, type PuzzleState, type SolverState } from "./state/puzzleDoc";
 import { useSolver } from "./state/useSolver";
 import { newDraftId, saveWorkspace, type Workspace } from "./workspace";
 
 const SOLUTION_LIMIT = 10;
-const SOLVE_DEBOUNCE_MS = 250;
 
-const sections = [
+const SECTIONS = [
   { id: "sheet", label: "Puzzle sheet", icon: ScrollText },
   { id: "players", label: "Players & claims", icon: UsersRound },
   { id: "script", label: "Character script", icon: Layers },
@@ -31,13 +36,56 @@ const sections = [
   { id: "rules", label: "Rules & constraints", icon: SlidersHorizontal },
 ] as const;
 
+const SAVE_LABELS = { saving: "Saving…", saved: "Saved locally", failed: "Local save unavailable" };
+
 export function App({ initial }: { initial: Workspace }) {
-  const [session, setSession] = useState({ initial, key: 0 });
-  function openPuzzle(initial: Workspace) {
-    setSession((current) => ({ initial, key: current.key + 1 }));
+  const [session, setSession] = useState({ workspace: initial, key: 0 });
+  const open = (workspace: Workspace) => {
+    setSession((current) => ({ workspace, key: current.key + 1 }));
     window.scrollTo(0, 0);
-  }
-  return <Studio key={session.key} initial={session.initial} onOpen={openPuzzle} />;
+  };
+  return <Studio key={session.key} initial={session.workspace} onOpen={open} />;
+}
+
+/** Saves the puzzle after each change. Gives the status of the save of the current puzzle. */
+function useSaveStatus(initial: Workspace, doc: PuzzleDoc, draftId: string): keyof typeof SAVE_LABELS {
+  const [result, setResult] = useState<{ doc: PuzzleDoc; status: "saved" | "failed" }>();
+  useEffect(() => {
+    let active = true;
+    const report = (status: "saved" | "failed") => {
+      if (active) setResult({ doc, status });
+    };
+    // The first change makes the puzzle a draft.
+    const source: Workspace["source"] = doc === initial.doc ? initial.source : { kind: "draft", id: draftId };
+    void saveWorkspace({ doc, source }).then(
+      () => report("saved"),
+      () => report("failed"),
+    );
+    return () => {
+      active = false;
+    };
+  }, [doc, draftId, initial]);
+  return result?.doc === doc ? result.status : "saving";
+}
+
+function SectionNav({ section, onSection }: { section: EditorSection; onSection: (section: EditorSection) => void }) {
+  return (
+    <nav aria-label="Puzzle sections">
+      {SECTIONS.map(({ id, label, icon: Icon }) => (
+        <button
+          type="button"
+          key={id}
+          aria-label={label}
+          aria-current={section === id ? "step" : undefined}
+          onClick={() => onSection(id)}
+        >
+          <Icon size={17} aria-hidden="true" />
+          <span className={styles.label}>{label}</span>
+          <span className={styles.shortLabel}>{id}</span>
+        </button>
+      ))}
+    </nav>
+  );
 }
 
 function Studio({ initial, onOpen }: { initial: Workspace; onOpen: (puzzle: Workspace) => void }) {
@@ -48,55 +96,13 @@ function Studio({ initial, onOpen }: { initial: Workspace; onOpen: (puzzle: Work
   const sheet = section === "sheet";
   const content = useRef<HTMLDivElement>(null);
   const [draftId] = useState(() => (initial.source.kind === "draft" ? initial.source.id : newDraftId()));
-  const [saving, setSaving] = useState<"saving" | "saved" | "failed">("saving");
-  const original = initial.doc === doc;
-  const { solve, cancel } = useSolver();
-
-  useEffect(() => {
-    let active = true;
-    setSaving("saving");
-    void saveWorkspace({ doc, source: original ? initial.source : { kind: "draft", id: draftId } }).then(
-      () => {
-        if (active) setSaving("saved");
-      },
-      () => {
-        if (active) setSaving("failed");
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [doc, draftId, initial, original]);
-
-  useEffect(() => {
-    if (doc.players.length === 0 || doc.script.length === 0) return;
-
-    let active = true;
-    const timer = window.setTimeout(() => {
-      dispatch({ type: "solve", status: "started", doc });
-      void solve(doc, SOLUTION_LIMIT).then(
-        ({ worlds, summary }) => {
-          if (active) dispatch({ type: "solve", status: "succeeded", doc, worlds, summary });
-        },
-        (error: unknown) => {
-          if (!active) return;
-          dispatch({
-            type: "solve",
-            status: "failed",
-            doc,
-            message: error instanceof Error ? error.message : String(error),
-          });
-        },
-      );
-    }, SOLVE_DEBOUNCE_MS);
-
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-      cancel();
-    };
-  }, [doc, solve, cancel]);
-
+  const saving = useSaveStatus(initial, doc, draftId);
+  useSolver(doc, SOLUTION_LIMIT, dispatch);
+  const showSection = (id: EditorSection) => {
+    setPage(id);
+    const area = content.current;
+    if (area && area.getBoundingClientRect().top < 0) area.scrollIntoView({ block: "start" });
+  };
   return (
     <>
       <ImportExportBar doc={doc} draftId={draftId} onOpen={onOpen} />
@@ -104,33 +110,14 @@ function Studio({ initial, onOpen }: { initial: Workspace; onOpen: (puzzle: Work
         <PuzzleHeader
           doc={doc}
           dispatch={dispatch}
-          example={original && initial.source.kind === "example"}
+          example={doc === initial.doc && initial.source.kind === "example"}
           sheet={sheet}
         />
         <div className={styles.nav}>
           <div className="container">
-            <nav aria-label="Puzzle sections">
-              {sections.map(({ id, label, icon: Icon }) => (
-                <button
-                  type="button"
-                  key={id}
-                  aria-label={label}
-                  aria-current={section === id ? "step" : undefined}
-                  onClick={() => {
-                    setPage(id);
-                    if (content.current && content.current.getBoundingClientRect().top < 0) {
-                      content.current.scrollIntoView({ block: "start" });
-                    }
-                  }}
-                >
-                  <Icon size={17} aria-hidden="true" />
-                  <span className={styles.label}>{label}</span>
-                  <span className={styles.shortLabel}>{id}</span>
-                </button>
-              ))}
-            </nav>
+            <SectionNav section={section} onSection={showSection} />
             <span className={styles.saved} data-status={saving}>
-              {saving === "saved" ? "Saved locally" : saving === "saving" ? "Saving…" : "Local save unavailable"}
+              {SAVE_LABELS[saving]}
             </span>
             {sheet && (
               <button
@@ -161,31 +148,29 @@ function Studio({ initial, onOpen }: { initial: Workspace; onOpen: (puzzle: Work
   );
 }
 
+/** Gives the heading and the description of the solver state. */
+function solverMessage(solver: SolverState): readonly [string, string] {
+  if (solver.phase === "idle") return ["Ready for clues", "Add players and characters to start the solver."];
+  if (solver.phase === "failed") return ["Check the puzzle details", solver.message.split("\n")[0] ?? solver.message];
+  if (solver.phase !== "done") return ["Finding solutions…", "Checking the current puzzle."];
+  const { worlds, summary } = solver;
+  if (summary.status === "unknown") {
+    return ["Search incomplete", summary.reason ?? "The solver stopped before completing the search."];
+  }
+  if (worlds.length === 0) return ["No matching solutions", "Review the script, claims, and events."];
+  const count = `${worlds.length}${summary.stopped === "limit" ? "+" : ""}`;
+  return [
+    `${count} possible solution${worlds.length === 1 ? "" : "s"}`,
+    "Based on the current clues and modeled rules.",
+  ];
+}
+
 function SolutionCheck({ state, sheet }: { state: PuzzleState; sheet: boolean }) {
   const [open, setOpen] = useState(false);
+  // The puzzle sheet hides the solver until the user asks for the solutions.
   const covered = sheet && !open;
   const { doc, solver } = state;
-  let heading = "Ready for clues";
-  let description = "Add players and characters to start the solver.";
-  if (solver.phase === "waiting" || solver.phase === "running") {
-    heading = "Finding solutions…";
-    description = "Checking the current puzzle.";
-  } else if (solver.phase === "failed") {
-    heading = "Check the puzzle details";
-    description = solver.message.split("\n")[0] ?? solver.message;
-  } else if (solver.phase === "done") {
-    const { worlds, summary } = solver;
-    if (summary.status === "unknown") {
-      heading = "Search incomplete";
-      description = summary.reason ?? "The solver stopped before completing the search.";
-    } else if (worlds.length === 0) {
-      heading = "No matching solutions";
-      description = "Review the script, claims, and events.";
-    } else {
-      heading = `${worlds.length}${summary.stopped === "limit" ? "+" : ""} possible solution${worlds.length === 1 ? "" : "s"}`;
-      description = "Based on the current clues and modeled rules.";
-    }
-  }
+  const [heading, description] = solverMessage(solver);
   return (
     <section className={`solve-panel ${styles.solver}`} data-covered={covered} aria-label="Solutions">
       <div className={styles.check}>
@@ -212,10 +197,8 @@ function SolutionCheck({ state, sheet }: { state: PuzzleState; sheet: boolean })
           disabled={solver.phase === "idle" && !open}
           onClick={(event) => {
             setOpen(!open);
-            if (covered) {
-              const panel = event.currentTarget.closest("section");
-              requestAnimationFrame(() => panel?.scrollIntoView({ block: "start" }));
-            }
+            const panel = event.currentTarget.closest("section");
+            if (covered) requestAnimationFrame(() => panel?.scrollIntoView({ block: "start" }));
           }}
         >
           {open ? (

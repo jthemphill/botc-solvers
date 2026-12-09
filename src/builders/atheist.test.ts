@@ -54,7 +54,7 @@ test("only the right game of puzzle 30 can be a game without the Atheist", async
         join(import.meta.dir, "..", "examples", `puzzle-30-the-babel-fish-is-a-dead-giveaway-${side}.json`),
         "utf8",
       ),
-    );
+    ) as Record<string, unknown>;
   expect(await worldCount({ ...load("left"), setup: "standard" })).toBe(0);
   expect(await worldCount({ ...load("right"), setup: "standard" })).toBe(1);
 });

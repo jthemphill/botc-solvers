@@ -1,80 +1,235 @@
 import styles from "./RosterEditor.module.css";
-import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type Dispatch, type ReactNode } from "react";
 import { ChevronRight, ClipboardPaste, Plus } from "lucide-react";
 import { CharacterTag } from "./CharacterArt";
 import { SUPPORTED_CLAIM_TYPES, type PuzzleDoc } from "../schema/puzzleDoc";
 import type { PuzzleAction } from "../state/puzzleDoc";
 import { normalizeRoleName } from "../state/scriptRoles";
 import { ClaimTypeahead, makeEmptyClaim } from "./ClaimsEditor";
+import { Modal } from "./Modal";
 
-const claimTypes = [...SUPPORTED_CLAIM_TYPES];
-const claimTypeFor = (role: string) => claimTypes.find((type) => normalizeRoleName(type) === normalizeRoleName(role));
+const MAX_PLAYERS = 20;
+const SEAT_COUNTS = Array.from({ length: MAX_PLAYERS + 1 }, (_, seats) => seats);
 
-interface Props {
+type Props = {
   doc: PuzzleDoc;
   dispatch: Dispatch<PuzzleAction>;
-  selectedIndex: number;
+  /** The index of the player whose reports are open. */
+  selected: number | undefined;
+  /** Opens the reports of the player. */
   onSelect: (index: number) => void;
+  /** Opens or closes the reports of the player. */
   onEdit: (index: number) => void;
+  /** The reports of the selected player. */
   details: ReactNode;
+};
+
+function parseRoster(text: string) {
+  const lines = text.split(/\n|,/).map((line) => line.trim());
+  return lines.filter(Boolean).map((line) => {
+    const [name = "", role = "", ...extra] = line.split(/\t|\s*=\s*/);
+    const type = [...SUPPORTED_CLAIM_TYPES].find((claim) => normalizeRoleName(claim) === normalizeRoleName(role));
+    return { name: name.trim(), role: role.trim(), type, extra: extra.length > 0 };
+  });
 }
 
-export function RosterEditor({ doc, dispatch, selectedIndex, onSelect, onEdit, details }: Props) {
-  const [pasteOpen, setPasteOpen] = useState(false);
-  const [draft, setDraft] = useState("");
-  const dialog = useRef<HTMLDialogElement>(null);
-  const roster = useRef<HTMLElement>(null);
-  const nextNameToFocus = useRef<number | undefined>(undefined);
-  const canReplace = doc.claims.length === 0 && !doc.timeline?.length && !doc.constraints?.length;
-  const rows = draft
-    .split(/\n|,/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [name = "", role = "", ...extra] = line.split(/\t|\s*=\s*/);
-      return { name: name.trim(), role: role.trim(), extra, type: role.trim() ? claimTypeFor(role.trim()) : undefined };
-    });
-  const error = rows.some((row) => row.extra.length)
-    ? "Use one name and one character per line. Add report details in the claim editor."
-    : rows.some((row) => !row.name)
-      ? "Each player needs a name."
-      : new Set(rows.map((row) => row.name)).size !== rows.length
-        ? "Use a different name for each player."
-        : rows.some((row) => row.role && !row.type)
-          ? "One of the characters is not supported. Check its spelling."
-          : !canReplace && rows.some((row) => doc.players.includes(row.name))
-            ? "These names are already in the roster. Edit their rows instead."
-            : (canReplace ? rows.length : doc.players.length + rows.length) > 20
-              ? "Use up to 20 players."
-              : undefined;
+/** Gives the first problem that prevents the use of the pasted rows. */
+function rosterError(rows: ReturnType<typeof parseRoster>, doc: PuzzleDoc, replace: boolean): string | undefined {
+  const names = rows.map((row) => row.name);
+  const problems: readonly (readonly [boolean, string])[] = [
+    [rows.some((row) => row.extra), "Use one name and one character per line. Add report details in the claim editor."],
+    [names.includes(""), "Each player needs a name."],
+    [new Set(names).size !== names.length, "Use a different name for each player."],
+    [rows.some((row) => row.role && !row.type), "One of the characters is not supported. Check its spelling."],
+    [
+      !replace && names.some((name) => doc.players.includes(name)),
+      "These names are already in the roster. Edit their rows instead.",
+    ],
+    [(replace ? 0 : doc.players.length) + rows.length > MAX_PLAYERS, `Use up to ${MAX_PLAYERS} players.`],
+  ];
+  return problems.find(([found]) => found)?.[1];
+}
 
-  useEffect(() => {
-    if (pasteOpen) {
-      dialog.current?.showModal();
-      dialog.current?.querySelector("textarea")?.focus();
-    } else dialog.current?.close();
-  }, [pasteOpen]);
+type PasteProps = Pick<Props, "doc" | "dispatch" | "onSelect"> & {
+  draft: string;
+  onDraft: (draft: string) => void;
+  onClose: () => void;
+};
 
-  useLayoutEffect(() => {
-    const index = nextNameToFocus.current;
-    nextNameToFocus.current = undefined;
-    if (index !== undefined) roster.current?.querySelectorAll<HTMLInputElement>(".roster-name")[index]?.focus();
-  }, [doc.claims.length, doc.players.length]);
-
-  const applyRoster = () => {
+function PasteRoster({ doc, dispatch, onSelect, draft, onDraft, onClose }: PasteProps) {
+  // A puzzle with no observations has the default seats. The pasted roster replaces them.
+  const replace = doc.claims.length === 0 && !doc.timeline?.length && !doc.constraints?.length;
+  const rows = parseRoster(draft);
+  const claims = rows.flatMap((row) => (row.type ? [makeEmptyClaim(row.type, row.name)] : []));
+  const error = rosterError(rows, doc, replace);
+  const apply = () => {
     if (error || !rows.length) return;
-    dispatch({
-      type: "load",
-      doc: {
-        ...doc,
-        players: [...(canReplace ? [] : doc.players), ...rows.map((row) => row.name)],
-        claims: [...doc.claims, ...rows.flatMap((row) => (row.type ? [makeEmptyClaim(row.type, row.name)] : []))],
-      },
-    });
-    onSelect(canReplace ? 0 : doc.players.length);
-    setPasteOpen(false);
-    setDraft("");
+    const players = [...(replace ? [] : doc.players), ...rows.map((row) => row.name)];
+    dispatch({ type: "load", doc: { ...doc, players, claims: [...doc.claims, ...claims] } });
+    onSelect(replace ? 0 : doc.players.length);
+    onDraft("");
+    onClose();
   };
+  return (
+    <Modal aria-label="Paste roster" className="roster-dialog" focus="textarea" onClose={onClose}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          apply();
+        }}
+      >
+        <header className="section-heading">
+          <div>
+            <h2>Paste your roster</h2>
+            <p>Names in clockwise order. Add a claimed character with = or a tab.</p>
+          </div>
+          <button type="button" aria-label="Close roster entry" onClick={onClose}>
+            ×
+          </button>
+        </header>
+        <label htmlFor="roster-paste">Players and claimed characters</label>
+        <textarea
+          id="roster-paste"
+          value={draft}
+          onChange={(event) => onDraft(event.target.value)}
+          placeholder={"Anna = Empath\nTim = Fortune Teller\nSula = Steward"}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+            event.preventDefault();
+            apply();
+          }}
+        />
+        <p className="roster-paste-help">
+          You can also paste comma-separated names or two columns from a spreadsheet.{" "}
+          {replace ? "This sets the seating order." : "New players will be added after the last seat."}
+        </p>
+        <p role="status" className={error ? "error" : "roster-preview"}>
+          {error ?? `${rows.length} players · ${claims.length} claims`}
+        </p>
+        <footer>
+          <span>⌘ / Ctrl + Enter to apply</span>
+          <button className="primary-button" type="submit" disabled={!!error || !rows.length}>
+            Use roster
+          </button>
+        </footer>
+      </form>
+    </Modal>
+  );
+}
+
+function PlayerName({ doc, dispatch, index, name }: Pick<Props, "doc" | "dispatch"> & { index: number; name: string }) {
+  // The control shows the name of the player when the user does not edit it.
+  const [draft, setDraft] = useState<string>();
+  const next = (draft ?? name).trim();
+  const invalid = !next || (next !== name && doc.players.includes(next));
+  const commit = () => {
+    if (!invalid) dispatch({ type: "renamePlayer", index, name: next });
+    setDraft(undefined);
+  };
+  return (
+    <input
+      className="roster-name"
+      type="text"
+      aria-label={`Player ${index + 1} name`}
+      value={draft ?? name}
+      aria-invalid={invalid}
+      title={invalid ? "Use a unique, nonempty name." : undefined}
+      onChange={(event) => setDraft(event.target.value)}
+      onFocus={(event) => event.currentTarget.select()}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setDraft(undefined);
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        commit();
+        event.currentTarget.closest(".roster-row")?.querySelector<HTMLInputElement>(".roster-reports input")?.focus();
+      }}
+    />
+  );
+}
+
+type RowProps = Props & { index: number; name: string; onClaim: () => void };
+
+function RosterRow({ doc, dispatch, selected, onSelect, onEdit, details, index, name, onClaim }: RowProps) {
+  const claims = doc.claims.filter((claim) => claim.name === name);
+  const role = claims.at(-1)?.type;
+  const expanded = selected === index;
+  return (
+    <div className={`roster-row${expanded ? " selected" : ""}`}>
+      <span className="roster-seat">{String(index + 1).padStart(2, "0")}</span>
+      <PlayerName doc={doc} dispatch={dispatch} index={index} name={name} />
+      <div className="roster-reports">
+        {!role && (
+          <ClaimTypeahead
+            value={undefined}
+            ariaLabel={`Claim for ${name}`}
+            onChange={(type) => {
+              onClaim();
+              dispatch({ type: "addClaim", claim: makeEmptyClaim(type, name) });
+              onSelect(index);
+            }}
+          />
+        )}
+        <button
+          className="roster-report"
+          data-player={name}
+          data-hint="Select to edit reports."
+          type="button"
+          aria-label={`Edit claims for ${name}`}
+          aria-expanded={expanded}
+          onClick={() => onEdit(index)}
+        >
+          {role && <CharacterTag role={role} />}
+          {claims.length > 1 && (
+            <small>
+              +{claims.length - 1}
+              <span className="sr-only"> · {claims.length} reports</span>
+            </small>
+          )}
+          <ChevronRight size={15} aria-hidden="true" />
+        </button>
+      </div>
+      {expanded && details}
+    </div>
+  );
+}
+
+function SeatCount({ count, onCount, onAdd }: { count: number; onCount: (count: number) => void; onAdd: () => void }) {
+  return (
+    <footer className="roster-footer">
+      <button type="button" disabled={count >= MAX_PLAYERS} onClick={onAdd}>
+        <Plus size={15} aria-hidden="true" /> Add player
+      </button>
+      <select
+        aria-label="Player count"
+        title="Set the number of seats"
+        value={count}
+        onChange={(event) => onCount(Number(event.target.value))}
+      >
+        {(count > MAX_PLAYERS ? [...SEAT_COUNTS, count] : SEAT_COUNTS).map((seats) => (
+          <option value={seats} key={seats}>
+            {seats} seat{seats === 1 ? "" : "s"}
+          </option>
+        ))}
+      </select>
+    </footer>
+  );
+}
+
+export function RosterEditor(props: Props) {
+  const { doc, dispatch } = props;
+  const count = doc.players.length;
+  const setCount = (next: number) => dispatch({ type: "setPlayerCount", count: next });
+  const [pasting, setPasting] = useState(false);
+  const [draft, setDraft] = useState("");
+  const roster = useRef<HTMLElement>(null);
+  // The name of this seat gets the focus after the next render.
+  const nameToFocus = useRef<number>(undefined);
+  useLayoutEffect(() => {
+    const index = nameToFocus.current;
+    nameToFocus.current = undefined;
+    if (index !== undefined) roster.current?.querySelectorAll<HTMLInputElement>(".roster-name")[index]?.focus();
+  });
 
   return (
     <section ref={roster} className={`${styles.root} paper-card roster-editor`} aria-label="Player roster">
@@ -83,7 +238,7 @@ export function RosterEditor({ doc, dispatch, selectedIndex, onSelect, onEdit, d
           <span className="eyebrow">Player setup</span>
           <h2>Player roster</h2>
         </div>
-        <button type="button" onClick={() => setPasteOpen(true)}>
+        <button type="button" onClick={() => setPasting(true)}>
           <ClipboardPaste size={15} aria-hidden="true" />
           Paste roster
         </button>
@@ -95,172 +250,28 @@ export function RosterEditor({ doc, dispatch, selectedIndex, onSelect, onEdit, d
         <span>Claimed character</span>
       </div>
       <div className="roster-rows">
-        {doc.players.map((name, index) => {
-          const claims = doc.claims.filter((claim) => claim.name === name);
-          const role = claims.at(-1)?.type;
-          const expanded = selectedIndex === index;
-          return (
-            <div className={`roster-row${expanded ? " selected" : ""}`} key={index}>
-              <span className="roster-seat">{String(index + 1).padStart(2, "0")}</span>
-              <PlayerName
-                name={name}
-                index={index}
-                players={doc.players}
-                onChange={(next) => dispatch({ type: "renamePlayer", index, name: next })}
-              />
-              <div className="roster-reports">
-                {!role && (
-                  <ClaimTypeahead
-                    value={undefined}
-                    ariaLabel={`Claim for ${name}`}
-                    onChange={(type) => {
-                      if (window.matchMedia("(min-width: 761px)").matches) nextNameToFocus.current = index + 1;
-                      dispatch({ type: "addClaim", claim: makeEmptyClaim(type, name) });
-                      onSelect(index);
-                    }}
-                  />
-                )}
-                <button
-                  className="roster-report"
-                  data-player={name}
-                  data-hint="Select to edit reports."
-                  type="button"
-                  aria-label={`Edit claims for ${name}`}
-                  aria-expanded={expanded}
-                  onClick={() => onEdit(index)}
-                >
-                  {role && <CharacterTag role={role} />}
-                  {claims.length > 1 && (
-                    <small>
-                      +{claims.length - 1}
-                      <span className="sr-only"> · {claims.length} reports</span>
-                    </small>
-                  )}
-                  <ChevronRight size={15} aria-hidden="true" />
-                </button>
-              </div>
-              {expanded && details}
-            </div>
-          );
-        })}
-      </div>
-      <footer className="roster-footer">
-        <button
-          type="button"
-          disabled={doc.players.length >= 20}
-          onClick={() => {
-            nextNameToFocus.current = doc.players.length;
-            dispatch({ type: "setPlayerCount", count: doc.players.length + 1 });
-          }}
-        >
-          <Plus size={15} aria-hidden="true" /> Add player
-        </button>
-        <select
-          aria-label="Player count"
-          title="Set the number of seats"
-          value={doc.players.length}
-          onChange={(e) => dispatch({ type: "setPlayerCount", count: Number(e.target.value) })}
-        >
-          {Array.from({ length: 21 }, (_, i) => (
-            <option value={i} key={i}>
-              {i} seat{i === 1 ? "" : "s"}
-            </option>
-          ))}
-          {doc.players.length > 20 && <option value={doc.players.length}>{doc.players.length} seats</option>}
-        </select>
-      </footer>
-      <dialog
-        aria-label="Paste roster"
-        ref={dialog}
-        className="roster-dialog"
-        onCancel={() => setPasteOpen(false)}
-        onClose={() => setPasteOpen(false)}
-      >
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            applyRoster();
-          }}
-        >
-          <header className="section-heading">
-            <div>
-              <h2>Paste your roster</h2>
-              <p>Names in clockwise order. Add a claimed character with = or a tab.</p>
-            </div>
-            <button type="button" aria-label="Close roster entry" onClick={() => setPasteOpen(false)}>
-              ×
-            </button>
-          </header>
-          <label htmlFor="roster-paste">Players and claimed characters</label>
-          <textarea
-            id="roster-paste"
-            autoFocus
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            placeholder={"Anna = Empath\nTim = Fortune Teller\nSula = Steward"}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                event.preventDefault();
-                applyRoster();
-              }
+        {/* A row is a seat. The row stays when the user changes the name of its player. */}
+        {Array.from(doc.players.entries(), ([index, name]) => (
+          <RosterRow
+            key={index}
+            {...props}
+            index={index}
+            name={name}
+            onClaim={() => {
+              if (window.matchMedia("(min-width: 761px)").matches) nameToFocus.current = index + 1;
             }}
           />
-          <p className="roster-paste-help">
-            You can also paste comma-separated names or two columns from a spreadsheet.{" "}
-            {canReplace ? "This sets the seating order." : "New players will be added after the last seat."}
-          </p>
-          <p role="status" className={error ? "error" : "roster-preview"}>
-            {error ?? `${rows.length} players · ${rows.filter((row) => row.type).length} claims`}
-          </p>
-          <footer>
-            <span>⌘ / Ctrl + Enter to apply</span>
-            <button className="primary-button" type="submit" disabled={!!error || !rows.length}>
-              Use roster
-            </button>
-          </footer>
-        </form>
-      </dialog>
+        ))}
+      </div>
+      <SeatCount
+        count={count}
+        onCount={setCount}
+        onAdd={() => {
+          nameToFocus.current = count;
+          setCount(count + 1);
+        }}
+      />
+      {pasting && <PasteRoster {...props} draft={draft} onDraft={setDraft} onClose={() => setPasting(false)} />}
     </section>
-  );
-}
-
-function PlayerName({
-  name,
-  index,
-  players,
-  onChange,
-}: {
-  name: string;
-  index: number;
-  players: readonly string[];
-  onChange: (name: string) => void;
-}) {
-  const [draft, setDraft] = useState(name);
-  useEffect(() => setDraft(name), [name]);
-  const invalid = !draft.trim() || (draft.trim() !== name && players.includes(draft.trim()));
-  const commit = () => {
-    if (!invalid && draft.trim() !== name) onChange(draft.trim());
-    else setDraft(name);
-  };
-  return (
-    <input
-      className="roster-name"
-      type="text"
-      aria-label={`Player ${index + 1} name`}
-      value={draft}
-      aria-invalid={invalid}
-      title={invalid ? "Use a unique, nonempty name." : undefined}
-      onChange={(event) => setDraft(event.target.value)}
-      onFocus={(event) => event.currentTarget.select()}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          commit();
-          event.currentTarget.closest(".roster-row")?.querySelector<HTMLInputElement>(".roster-reports input")?.focus();
-        }
-        if (event.key === "Escape") setDraft(name);
-      }}
-    />
   );
 }

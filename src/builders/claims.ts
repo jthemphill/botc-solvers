@@ -1,4 +1,3 @@
-import { compile } from "../dsl/compile";
 import type { CharacterName } from "../model/characters";
 import type { Game } from "../model/game";
 import { addRoleClaim, setPossibleActualRoles } from "../model/info";
@@ -6,15 +5,7 @@ import { night } from "../model/timing";
 import type { Claim } from "../schema/puzzleDoc";
 import { ACTION_RULES } from "./claimActions";
 import { REPORT_RULES } from "./claimReports";
-import {
-  claimRole,
-  report,
-  timingOf,
-  type ClaimContext,
-  type ClaimOf,
-  type ClaimType,
-  type Rules,
-} from "./claimContext";
+import { claimRole, type ClaimContext, type ClaimOf, type ClaimType, type Rules } from "./claimContext";
 
 const RULES: Rules = { ...ACTION_RULES, ...REPORT_RULES };
 
@@ -27,7 +18,7 @@ function prodigyRoles(game: Game): CharacterName[] {
   return ["Solar Prodigy", "Lunar Prodigy", ...game.rolesAligned("evil"), "Drunk"];
 }
 
-/** Applies the claim of one player: the claimed character, the reports of its ability, and the custom reports. */
+/** Applies the claim of one player: the claimed character and the reports of its ability. */
 export function applyClaim(game: Game, claim: Claim, ctx: ClaimContext): void {
   if (claim.type === "Prodigy")
     setPossibleActualRoles(game, claim.name, claim.possibleActualRoles ?? prodigyRoles(game));
@@ -41,10 +32,4 @@ export function applyClaim(game: Game, claim: Claim, ctx: ClaimContext): void {
       timing: claim.roleTiming ?? night(1),
     });
   runRule(claim.type, claim, game, ctx);
-  for (const info of claim.info ?? []) {
-    const expression = info.expression?.trim() ?? "";
-    if (expression === "") continue;
-    const learned = compile(expression, game);
-    report(game, claim, ctx, { timing: timingOf(claim, 0, info.timing), learned, role: info.role });
-  }
 }

@@ -114,24 +114,14 @@ describe("validatePuzzleDoc", () => {
         {
           type: "Artist",
           name: "You",
-          info: [
-            {
-              timing: "night_1",
-              role: "Artist",
-              expression: "A.role == Imp",
-            },
-          ],
+          info: [{ timing: "night_1", expression: "A.role == Imp" }],
         },
       ],
     });
 
     expect(doc.constraints).toEqual([{ expression: "You.role != Imp" }]);
-    expect(doc.claims[0]?.info).toEqual([
-      {
-        timing: "night_1",
-        role: "Artist",
-        expression: "A.role == Imp",
-      },
+    expect(doc.claims).toEqual([
+      { type: "Artist", name: "You", info: [{ timing: "night_1", expression: "A.role == Imp" }] },
     ]);
   });
 
@@ -347,4 +337,45 @@ test("preserves role timing and sources and accepts title strings that resemble 
   expect(() => validatePuzzleDoc({ ...doc, claims: [{ type: "Chef", name: "A", timing: "night_0" }] })).toThrow(
     "positive",
   );
+});
+
+test("drops fields that the schema does not have", () => {
+  const doc = validatePuzzleDoc({
+    players: ["A", "B"],
+    script: ["Slayer", "Legionary", "Artist"],
+    claims: [
+      { type: "Slayer", name: "A", target: "B", killed: true, gameContinued: true },
+      { type: "Legionary", name: "A", counts: [{ count: 1, alivePlayers: ["A", "B"] }] },
+      { type: "Artist", name: "A", info: [{ role: "Artist", expression: "true" }] },
+    ],
+  });
+  expect(JSON.parse(JSON.stringify(doc.claims))).toEqual([
+    { type: "Slayer", name: "A", target: "B", killed: true },
+    { type: "Legionary", name: "A", counts: [{ count: 1 }] },
+    { type: "Artist", name: "A", info: [{ expression: "true" }] },
+  ]);
+});
+
+test("accepts only the characters of the character table", () => {
+  const doc = { players: ["A"], script: ["Chef"], claims: [] };
+  expect(validatePuzzleDoc(doc).script).toEqual(["Chef"]);
+  expect(() => validatePuzzleDoc({ ...doc, script: ["Cook"] })).toThrow("Unknown character 'Cook' at $.script[0]");
+  expect(() => validatePuzzleDoc({ ...doc, claims: [{ type: "Undertaker", name: "A", role: "Cook" }] })).toThrow(
+    "Unknown character 'Cook' at $.claims[0].role",
+  );
+  // An old editor wrote an empty string for a role that the user did not select.
+  const unselected = validatePuzzleDoc({ ...doc, claims: [{ type: "Undertaker", name: "A", role: "" }] });
+  expect(JSON.parse(JSON.stringify(unselected.claims))).toEqual([{ type: "Undertaker", name: "A" }]);
+});
+
+test("rejects a timing that is not a positive night or day in lists and in timeline events", () => {
+  const doc = { players: ["A"], script: ["Courtier"], claims: [] };
+  const courtier = { type: "Courtier", name: "A", role: "Courtier" };
+  expect(validatePuzzleDoc({ ...doc, claims: [{ ...courtier, drunkTimings: ["night_2"] }] }).claims).toHaveLength(1);
+  expect(() => validatePuzzleDoc({ ...doc, claims: [{ ...courtier, drunkTimings: ["soon"] }] })).toThrow(
+    "Expected a positive night or day at $.claims[0].drunkTimings[0]",
+  );
+  expect(() =>
+    validatePuzzleDoc({ ...doc, timeline: [{ timing: "day_0", type: "execution", players: ["A"] }] }),
+  ).toThrow("Expected a positive night or day at $.timeline[0].timing");
 });
