@@ -121,10 +121,7 @@ export function addPersistentPoisonSource(
     game.addImplication(target, game.hasCharacterType(player, "townsfolk"));
     for (const timing of timings) addPoisonSource(game, player, timing, target);
   }
-  for (const timing of timings) {
-    game.healthTimings.add(timing);
-    addActivePoisonSource(game, timing, activeIf);
-  }
+  for (const timing of timings) addActivePoisonSource(game, timing, activeIf);
 }
 
 /**
@@ -150,7 +147,6 @@ export function addPoisonState(
   targets: ReadonlyMap<string, Bool>,
   active = game.anyOf([...targets.values()]),
 ): void {
-  game.healthTimings.add(timing);
   addActivePoisonSource(game, timing, active);
   for (const [player, target] of targets) addPoisonSource(game, player, timing, game.allOf([target, active]));
 }

@@ -1,4 +1,4 @@
-import { isTiming, night, timingOrder, type Timing } from "../model/timing";
+import { day, isTiming, night, timingOrder, type Timing } from "../model/timing";
 import { isTimelineDeathEvent, type PuzzleDoc, type TimelineEventDoc } from "../schema/puzzleDoc";
 
 /** A death occurs after the start of its phase. */
@@ -12,6 +12,8 @@ type Life = { readonly dead: ReadonlySet<string>; readonly living: readonly stri
 export class TimelineFacts {
   readonly timings: readonly Timing[];
   readonly nights: readonly Timing[];
+  /** Each night and each day through the last round, in time order. A persistent effect applies at these times. */
+  readonly phases: readonly Timing[];
   readonly finalLiving: readonly string[];
   private readonly life = new Map<number, Life>();
 
@@ -19,6 +21,7 @@ export class TimelineFacts {
     this.timings = collectTimings(doc);
     const lastRound = Math.max(1, ...this.timings.map((timing) => Math.floor(timingOrder(timing) / 2)));
     this.nights = Array.from({ length: lastRound }, (_, index) => night(index + 1));
+    this.phases = this.nights.flatMap((timing, index) => [timing, day(index + 1)]);
     this.finalLiving = this.lifeBefore(Infinity).living;
   }
 

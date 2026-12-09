@@ -130,8 +130,7 @@ export function applyPoisonerSources(game: Game, doc: BuildDoc, deaths: NightDea
   const { nights } = doc.facts;
   for (const timing of nights)
     registerRoleChoices(game, doc, { role: "Poisoner", timing, targets: poisonerTargetsAt(game, timing) });
-  const rounds = nights.flatMap((timing) => [timing, day(phaseOf(timing).round)]);
-  for (const timing of new Set([...game.healthTimings, ...rounds])) {
+  for (const timing of doc.facts.phases) {
     const canAct = game.anyOf([
       roleAliveAt(game, doc, "Poisoner", timing),
       keptAfterVigormortisKill(game, doc, "Poisoner", timing, deaths),
@@ -153,7 +152,7 @@ export function applyVigormortisPoisonSources(game: Game, doc: BuildDoc, deaths:
       characterTypeBeforeEvent(game, doc, player, "minion", event),
       livingVigormortisBefore(game, doc, event),
     ]);
-    const later = [...game.healthTimings].filter((timing) => timingOrder(timing) > timingOrder(event.timing));
+    const later = doc.facts.phases.filter((timing) => timingOrder(timing) > timingOrder(event.timing));
     addPersistentPoisonSource(game, later, game.neighbors(player), active);
   }
 }
@@ -162,7 +161,7 @@ export function applyWidowSources(game: Game, doc: BuildDoc, goon: GoonRule): vo
   if (!game.has("Widow")) return;
   // A Widow that chooses the Goon first is drunk. A drunk Widow does not poison.
   const sober = goon.firstChoiceByRole("Widow", night(1)).not();
-  const targets = addWidowEffect(game, [...game.healthTimings], roleAliveAt(game, doc, "Widow", night(1)), sober);
+  const targets = addWidowEffect(game, doc.facts.phases, roleAliveAt(game, doc, "Widow", night(1)), sober);
   registerRoleChoices(game, doc, { role: "Widow", timing: night(1), targets });
 }
 
@@ -189,8 +188,8 @@ export function applyLleechHostChoice(game: Game, doc: BuildDoc): void {
     if (!doc.facts.finalLiving.includes(player)) game.addFalse(lleechHost(game, player));
 }
 
-export function applyLleechHostPoisoning(game: Game): void {
-  if (game.has("Lleech")) addLleechHostPoisoning(game, [...game.healthTimings]);
+export function applyLleechHostPoisoning(game: Game, doc: BuildDoc): void {
+  if (game.has("Lleech")) addLleechHostPoisoning(game, doc.facts.phases);
 }
 
 /** The death of a Sweetheart makes one player drunk from that time. */

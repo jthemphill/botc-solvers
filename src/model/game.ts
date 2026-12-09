@@ -77,8 +77,6 @@ export class Game extends Formula {
   private groups?: { readonly count: number; readonly byPlayer: Map<string, ChangeGroup[]> };
   readonly choiceActions: ChoiceAction[] = [];
   readonly abilityEvents: AbilityEvent[] = [];
-  /** The times at which a rule read the poison or drunkenness of a player. */
-  readonly healthTimings = new Set<Timing>();
 
   private readonly backend: SatBackend;
   private readonly actual = new Map<string, Bool>();

@@ -45,12 +45,10 @@ function poisonSources(game: Game, player: string, timing: Timing): readonly Boo
 }
 
 export function poisoned(game: Game, player: string, timing: Timing): Bool {
-  game.healthTimings.add(timing);
   return game.defer(["poisoned", timing, player], () => game.anyOf(poisonSources(game, player, timing)));
 }
 
 export function drunk(game: Game, player: string, timing: Timing): Bool {
-  game.healthTimings.add(timing);
   return game.defer(["isDrunk", timing, player], () => game.anyOf(game.sources(["drunk", timing, player])));
 }
 
