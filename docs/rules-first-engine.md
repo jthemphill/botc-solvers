@@ -12,7 +12,7 @@ When an extra world appears, inspect its trace and locate the first illegal stat
 
 ## State, actions and observations
 
-`CharacterTrace` owns persistent character replacement. Queries distinguish initial, before-boundary and after-boundary character state. Frame constraints preserve characters between transitions. Acquired abilities, including Philosopher abilities, are separate from character identity and stop being possessed when their source character is lost.
+The game keeps one list of character changes. Queries distinguish initial, before-boundary and after-boundary character state. Frame constraints preserve characters between transitions. Acquired abilities, including Philosopher abilities, are separate from character identity and stop being possessed when their source character is lost.
 
 Pit-Hag and Cerenovus choices are generated for each applicable modeled night, independently of claims. Pit-Hag picks one player and one character; an in-play character prevents replacement. Character changes preserve alignment. Demon creation is available as a cause of arbitrary deaths that night. Cerenovus has one player and good-character choice, rather than an unrestricted explanation for every changed report. Shabaloth always has two distinct choices on applicable nights, including dead targets. A complete death report constrains their consequences.
 
@@ -41,23 +41,21 @@ Two old Shabaloth unit scenarios also needed legal second targets: one now inclu
 
 ## DSL and solver
 
-The existing parser now binds and checks into `TypedProgram`, whose operations are Boolean gates, cardinalities and typed domain queries with source spans. Only a successfully checked program lowers to SAT, so a late type error cannot leave partial constraints in a model. Structured character predicates and DSL operations share the model's temporal queries. Full migration of structured claims into the same IR is still outstanding.
+`compile(source, game, timing)` parses one expression and returns one Boolean value. It checks the types while it makes the gates. An error throws before the caller adds the value as a constraint, and the gates of a failed expression are definitions that do not constrain the model. Structured character rules and DSL operations share the model's temporal queries.
 
 Current `.role`, `.type`, forward joins and inverse joins use context time; `initial_role` and `initial_type` are explicit setup relations. `role_at` refers to character identity. Set equality compares set members. Mathematician aggregation occurs after all reports, so report order and expression spacing give the same result.
 
 Mathematician records abnormality by player and interval, unions duplicate reports, includes the prior day for nighttime counts, and excludes the observer. The general `recordAbilityMalfunction` interface accepts non-information failures. Not all legacy actions emit such events yet, and unreported information is not fully generated.
 
-`finalize()` closes the model once and returns a read-only CNF snapshot. Subsequent fact/rule mutations and new queries are rejected. `solve()` returns status, completion, stopping reason, projection, and variable/clause/build/search metrics. The legacy `solveAll()` wrapper throws on unknown instead of converting it to an empty solution set. Reaching a limit is conservatively incomplete, even if the limit happens to equal the true number of worlds. Before each solve, `simplify()` removes fixed variables and equal literals from the snapshot. The variable/clause counts are for this simplified problem. Each witness is expanded and compared with the full snapshot.
+`finalize()` closes the model once and returns a read-only CNF snapshot. Subsequent fact/rule mutations and new queries are rejected. `solve()` returns status, completion, stopping reason, projection, and variable/clause/finalize/search metrics. The `solveAll()` wrapper throws on unknown instead of converting it to an empty solution set. Reaching a limit is conservatively incomplete, even if the limit happens to equal the true number of worlds. Before each solve, `simplify()` removes fixed variables and equal literals from the snapshot. The variable/clause counts are for this simplified problem. Each witness is expanded and checked against every clause of the full snapshot. This check is **not** an independent complete-game simulator.
 
-Each emitted clause retains an origin. DSL operations include source spans. Other clauses identify their rule or report. SAT witness errors use these origins to identify the failing constraint.
-
-Each SAT witness is checked against every emitted clause. Separately written imperative checks verify character persistence, conflicting replacements, snapshot completeness, and action choice counts/domains. These checks cover their named invariants; they are **not** an independent complete-game simulator.
+Clauses do not record their origin. To find the rule that rejects a history, write the history as a small document and remove rules or reports until it is satisfiable.
 
 Obsolete browser requests terminate the synchronous WASM worker and reject its pending promise. Worker failures also reject pending requests and allow subsequent recovery. Completed workers can be reused. Results show completion and coverage limits and expose character changes and hidden choices.
 
 ## Measurements and backend decision
 
-Run `bun scripts/benchmark-engine.ts` for generated cases without puzzle fixtures. On this checkout's Mac, representative cold-run measurements were:
+At the time of the migration, generated cases without puzzle fixtures gave these cold-run measurements on a Mac:
 
 | Direct exact count | Variables | Clauses |
 | ------------------ | --------: | ------: |
