@@ -1,13 +1,13 @@
-import { negate, validateSatWitness, type SatProblem, type SatBackend } from "./sat";
+import { validateSatWitness, type SatBackend, type SatProblem } from "./sat";
 import { simplify } from "./simplify";
-import { validateChoiceWitness } from "./actions";
-import { validateTraceWitness } from "./trace";
-import type { World } from "./world";
+import { validateChoiceWitness, validateTraceWitness, type World } from "./world";
 
-export interface SolveReport {
+type Stop = { readonly stopped: "exhausted" | "limit" } | { readonly stopped: "unknown"; readonly reason: string };
+
+export type SolveReport = {
   readonly status: "sat" | "unsat" | "unknown";
   readonly complete: boolean;
-  readonly stopped: "exhausted" | "limit" | "unknown";
+  readonly stopped: Stop["stopped"];
   readonly reason?: string;
   readonly projection: "initialCharacters";
   readonly worlds: readonly World[];
@@ -18,58 +18,60 @@ export interface SolveReport {
     readonly finalizeMs: number;
     readonly solveMs: number;
   };
+};
+
+type Search = {
+  readonly initial: SatProblem;
+  readonly backend: SatBackend;
+  /** The solver gives one world for each assignment of these variables. */
+  readonly variables: readonly number[];
+  readonly decode: (model: ReadonlySet<number>) => World;
+  readonly finalizeMs: number;
+  readonly limit?: number;
+};
+
+function statusOf(stop: Stop, worldCount: number): SolveReport["status"] {
+  if (stop.stopped === "unknown") return "unknown";
+  return worldCount > 0 ? "sat" : "unsat";
 }
 
 /** Solve a simplified problem. Compare each expanded witness with the initial problem. */
-export async function enumerateWorlds(
-  initial: SatProblem,
-  backend: SatBackend,
-  variables: readonly number[],
-  decode: (model: ReadonlySet<number>) => World,
-  finalizeMs: number,
-  limit?: number,
-): Promise<SolveReport> {
+export async function enumerateWorlds(search: Search): Promise<SolveReport> {
+  const { initial, backend, decode } = search;
   const started = performance.now();
-  const { problem, projection, expand } = simplify(initial, variables);
-  const clauses = [...problem.clauses];
+  const simplified = simplify(initial, search.variables);
+  const clauses = [...simplified.problem.clauses];
   const worlds: World[] = [];
   let backendCalls = 0;
-  let stopped: SolveReport["stopped"] = "limit";
-  let reason: string | undefined;
-  while (limit === undefined || worlds.length < limit) {
+  let stop: Stop = { stopped: "limit" };
+  while (stop.stopped === "limit" && worlds.length < (search.limit ?? Infinity)) {
     backendCalls += 1;
-    const current = { ...problem, clauses };
-    const result = await backend.solve(current);
-    if (result.status === "unknown") {
-      stopped = "unknown";
-      reason = result.reason;
-      break;
-    }
-    if (!result.sat) {
-      stopped = "exhausted";
-      break;
-    }
-    const witness = result.model;
-    const model = expand(witness);
-    validateSatWitness(initial, model);
-    const world = decode(model);
-    const errors = [...validateTraceWitness(world.trace!), ...world.actions.flatMap(validateChoiceWitness)];
-    if (errors.length > 0) throw new Error(errors.join("\n"));
-    worlds.push(world);
-    clauses.push(projection.filter((literal) => witness.has(Math.abs(literal)) === literal > 0).map(negate));
+    // Each call needs the blocking clause from the witness of the call before it.
+    // oxlint-disable-next-line no-await-in-loop
+    const result = await backend.solve({ ...simplified.problem, clauses });
+    if (result.status === "sat") {
+      const model = simplified.expand(result.model);
+      validateSatWitness(initial, model);
+      const world = decode(model);
+      const errors = [...validateTraceWitness(world.trace), ...world.actions.flatMap(validateChoiceWitness)];
+      if (errors.length > 0) throw new Error(errors.join("\n"));
+      worlds.push(world);
+      const held = simplified.projection.filter((literal) => result.model.has(Math.abs(literal)) === literal > 0);
+      clauses.push(held.map((literal) => -literal));
+    } else stop = result.status === "unsat" ? { stopped: "exhausted" } : { stopped: "unknown", reason: result.reason };
   }
   return {
-    status: stopped === "unknown" ? "unknown" : worlds.length > 0 ? "sat" : "unsat",
-    complete: stopped === "exhausted",
-    stopped,
-    reason,
+    status: statusOf(stop, worlds.length),
+    complete: stop.stopped === "exhausted",
+    stopped: stop.stopped,
+    reason: stop.stopped === "unknown" ? stop.reason : undefined,
     projection: "initialCharacters",
     worlds,
     metrics: {
-      variables: problem.variableCount,
-      clauses: problem.clauses.length,
+      variables: simplified.problem.variableCount,
+      clauses: simplified.problem.clauses.length,
       backendCalls,
-      finalizeMs,
+      finalizeMs: search.finalizeMs,
       solveMs: performance.now() - started,
     },
   };

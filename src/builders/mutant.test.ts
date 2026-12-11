@@ -1,11 +1,11 @@
 import { beforeAll, expect, test } from "bun:test";
 import { buildFromDoc } from "./buildFromDoc";
-import { KissatBackend } from "../model/sat";
+import { loadKissat, type SatBackend } from "../model/sat";
 import { validatePuzzleDoc } from "../schema/validate";
 
-let backend: KissatBackend;
+let backend: SatBackend;
 beforeAll(async () => {
-  backend = await KissatBackend.create();
+  backend = await loadKissat();
 });
 
 // Shared claim convention for the Mutant, from the puzzle images:
@@ -30,7 +30,7 @@ function scenario(chefCount: number, options: { dead?: boolean; names?: string[]
 
 async function chefClaimantRoles(doc: ReturnType<typeof scenario>): Promise<string[]> {
   const worlds = await buildFromDoc(validatePuzzleDoc(doc), backend).solveAll();
-  return worlds.map((world) => world.actualRole(doc.players[0] as string)).sort();
+  return worlds.map((world) => world.actualRole(doc.players[0] as string)).toSorted();
 }
 
 test("a living Mutant can claim a Townsfolk character with false information", async () => {

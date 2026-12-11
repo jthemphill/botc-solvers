@@ -1,26 +1,27 @@
+import { drunk } from "../model/health";
 import { beforeAll, expect, test } from "bun:test";
 import { buildFromDoc } from "./buildFromDoc";
-import { KissatBackend } from "../model/sat";
+import { loadKissat, type SatBackend } from "../model/sat";
 import { validatePuzzleDoc } from "../schema/validate";
 import { nightActionOrder } from "../model/nightOrder";
-import { ROLE_CLASSES } from "../model/roleRegistry";
+import { CHARACTERS, CHARACTER_NAMES } from "../model/characters";
 
-let backend: KissatBackend;
+let backend: SatBackend;
 beforeAll(async () => {
-  backend = await KissatBackend.create();
+  backend = await loadKissat();
 });
 
 // Each night, the first player to choose the Goon with their ability is drunk until dusk.
 // The Goon becomes the alignment of that player.
 // https://wiki.bloodontheclocktower.com/Goon
-interface Options {
+type Options = {
   readonly names?: readonly string[];
   readonly claims?: (names: readonly string[]) => readonly Record<string, unknown>[];
   readonly constraints?: readonly string[];
   /** The alignments of the player in the second seat, such as "Evil night_1". */
   readonly goon?: readonly string[];
   readonly timeline?: (names: readonly string[]) => readonly Record<string, unknown>[];
-}
+};
 
 /** Returns a claim without reports. The Monk has no claim type, so a Mayor claim holds its place. */
 function bareClaim(role: string): Record<string, unknown> {
@@ -57,7 +58,7 @@ function build({ goon, ...doc }: Scenario) {
   const game = buildFromDoc(validatePuzzleDoc(doc), backend);
   for (const [player, alignment, timing] of goon) {
     const good = game.isGoodAt(player, timing as "night_1");
-    game.addTruth(alignment === "Good" ? good : game.not(good));
+    game.addTruth(alignment === "Good" ? good : good.not());
   }
   return game;
 }
@@ -180,16 +181,14 @@ test("Goon results do not change with new names, duplicate reports, or redundant
   expect(await worldCount(scenario(POISONER_TABLE, { names, claims: empathClaim(1), goon: evilGoon }))).toBe(1);
   expect(await worldCount(scenario(POISONER_TABLE, { names, claims: empathClaim(0), goon: evilGoon }))).toBe(0);
 
-  const twice = (names: readonly string[]) => [...idiotClaim(3, false)(names), ...idiotClaim(3, false)(names)];
+  const twice = (seats: readonly string[]) => [...idiotClaim(3, false)(seats), ...idiotClaim(3, false)(seats)];
   expect(await worldCount(scenario(IDIOT_TABLE, { claims: twice }))).toBe(0);
   const redundant = ["B.initial_role == Goon", "one Goon.~initial_role"];
   expect(await worldCount(scenario(IDIOT_TABLE, { claims: idiotClaim(1, false), constraints: redundant }))).toBe(1);
 });
 
 // The tests below use the player choices of all characters that choose players at night.
-const CHOOSING_ROLES = [...ROLE_CLASSES.values()]
-  .filter((role) => role.nightChoice !== undefined)
-  .map((role) => role.roleName);
+const CHOOSING_ROLES = CHARACTER_NAMES.filter((role) => CHARACTERS[role].choice !== undefined);
 
 function chooserTable(role: string, outsider = "Goon"): Options & { readonly roles: readonly string[] } {
   // The chooser dies on night 2 when its ability needs that death. If not, the Imp kills the Empath.
@@ -202,7 +201,7 @@ function chooserTable(role: string, outsider = "Goon"): Options & { readonly rol
 
 async function worldCountWithDrunk(doc: Scenario, player: string, timing: "night_1" | "night_2"): Promise<number> {
   const game = build(doc);
-  game.addTruth(game.drunk(player, timing));
+  game.addTruth(drunk(game, player, timing));
   return (await game.solveAll()).length;
 }
 

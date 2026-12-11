@@ -1,11 +1,11 @@
 import { beforeAll, expect, test } from "bun:test";
 import { buildFromDoc } from "./buildFromDoc";
-import { KissatBackend } from "../model/sat";
+import { loadKissat, type SatBackend } from "../model/sat";
 import { validatePuzzleDoc } from "../schema/validate";
 
-let backend: KissatBackend;
+let backend: SatBackend;
 beforeAll(async () => {
-  backend = await KissatBackend.create();
+  backend = await loadKissat();
 });
 
 // On night X, the Xaan poisons all Townsfolk until dusk. X is the Outsider count.

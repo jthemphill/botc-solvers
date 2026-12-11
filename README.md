@@ -65,25 +65,37 @@ Claim form cases test data entry; they are not assertions of legal game historie
 
 `catalog-entry.spec.ts` builds each catalog puzzle in the editor and compares the export with its document. It runs only with `CATALOG_ENTRY=1`, because it is slow. Run it after a change to the editor, the schema, or a puzzle document.
 
-New puzzles get catalog and solution coverage in the Bun suite. Add browser cases when a change introduces editor behavior or a new user workflow. Do not add a browser test for each puzzle. For a focused run, use `bun run test:e2e -- tests/e2e/manual-puzzle-entry.spec.ts` or select a test with `--grep`.
+The catalog lists each document in `src/examples`. To add a puzzle, add its JSON file and its `.solutions.json` file. New puzzles get catalog and solution coverage in the Bun suite. Add browser cases when a change introduces editor behavior or a new user workflow. Do not add a browser test for each puzzle. For a focused run, use `bun run test:e2e -- tests/e2e/manual-puzzle-entry.spec.ts` or select a test with `--grep`.
 
 [Rules-first architecture, compatibility migration, tested scope, and remaining work](docs/rules-first-engine.md).
 
 Results distinguish incomplete enumeration and incomplete game-rule coverage. Listed characters are not necessarily fully implemented.
 
 ```sh
-bun scripts/benchmark-engine.ts
-bun run benchmark --runs 7 --output /tmp/botc-before.json
-# After an engine change:
-bun run benchmark --runs 7 --compare /tmp/botc-before.json --output /tmp/botc-after.json
+bun run benchmark --runs 7
+bun run benchmark --filter puzzle-82
 ```
 
-The catalog benchmark fully enumerates all existing puzzles, including the intro. It reports per-puzzle medians,
-raw samples, formula sizes, and hashes of sorted initial role assignments. `--compare` fails if assignments or
-enumeration status change. Use `--filter puzzle-82` for a focused run. One full warmup pass precedes three measured
-passes by default; `--warmup` and `--runs` control those counts. Run benchmarks without concurrent tests or builds.
-Backend time includes Kissat creation, clause loading, search, witness extraction, and release. Total time also
-includes document validation, constraint construction, finalization, witness checks, and decoding. Runtime startup,
-result hashing, and report output are excluded. Coverage limitations still apply to the enumerated worlds.
+The catalog benchmark fully enumerates all existing puzzles, including the intro. It prints JSON with the number of
+worlds and the median build, solve, and total time of each puzzle. Build time includes document validation,
+constraint construction, and finalization. Solve time includes simplification, the Kissat calls, witness checks, and
+decoding. `--runs` sets the number of passes (the default is 3). Run benchmarks without concurrent tests or builds.
+The solution fixtures in the unit tests, not the benchmark, check the assignments. Coverage limitations still apply
+to the enumerated worlds.
+
+## Code map
+
+- `src/model` is the engine. `formula.ts` makes clauses and gates. `game.ts` holds the players, the script, and the
+  character changes. Each other module is a set of functions for one group of rules, such as `health.ts`,
+  `registration.ts`, and `info.ts`. `characters.ts` is the one table of characters.
+- `src/dsl` compiles a constraint expression to one Boolean value: `lex`, `parse`, then `compile`.
+- `src/builders` applies a puzzle document to a game. `buildFromDoc.ts` gives the order of the steps. A table gives
+  the rule of each claim type and of each timeline event type.
+- `src/schema/claimSpec.ts` is the one table of claim fields. The claim types, the validator, the claim form, the
+  claim summaries, and the browser test helpers read it.
+- `src/components`, `src/state`, and `src/worker` are the studio, its document updates, and the solver worker.
+
+`bun run lint` runs oxlint with type-aware rules and with limits on function size and complexity. `bun run knip`
+finds unused files, exports, and dependencies.
 
 [SAT optimization benchmark and per-puzzle results](docs/sat-benchmark.md).

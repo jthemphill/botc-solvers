@@ -2,10 +2,10 @@ import { expect, test } from "@playwright/test";
 
 test("opening the library supersedes a slow file import", async ({ page }) => {
   await page.addInitScript(() => {
-    const read = File.prototype.text;
+    // A File gets its text function from Blob. The replacement on File leaves the Blob function as it is.
     File.prototype.text = async function () {
       await new Promise<void>((resolve) => window.addEventListener("finish-read", () => resolve(), { once: true }));
-      return read.call(this);
+      return Blob.prototype.text.call(this);
     };
   });
   await page.goto("/");

@@ -8,91 +8,166 @@ import {
   loadDrafts,
   loadExamples,
   openExample,
+  puzzleTitle,
   type Draft,
   type Workspace,
 } from "../workspace";
+import { Modal } from "./Modal";
 
-interface Props {
+type Props = {
   draftId: string;
   onOpen: (workspace: Workspace) => void;
   onClose: () => void;
+};
+
+/** A puzzle in the list. An example and a draft have the same fields. */
+type Entry = PuzzleExample & { open: () => void };
+
+function matches({ label, id, data }: Entry, search: string, personal: boolean): boolean {
+  return (
+    label.toLowerCase().includes(search) ||
+    (!personal && id.includes(search)) ||
+    data.script.some((role) => role.toLowerCase().includes(search))
+  );
 }
 
-export function PuzzleLibrary({ draftId, onOpen, onClose }: Props) {
-  const modal = useRef<HTMLDialogElement>(null);
+function EntryRow({ entry, onRemove }: { entry: Entry; onRemove?: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <li>
+      <button type="button" onClick={entry.open}>
+        <span>
+          {entry.label}
+          <small>
+            {entry.data.players.length} players · {entry.data.script.length} characters
+          </small>
+        </span>
+        <ChevronRight size={16} aria-hidden="true" />
+      </button>
+      {onRemove && !confirming && (
+        <button type="button" onClick={() => setConfirming(true)} aria-label={`Delete draft ${entry.label}`}>
+          <Trash2 size={15} />
+        </button>
+      )}
+      {onRemove && confirming && (
+        <div>
+          <button
+            type="button"
+            onClick={() => {
+              setConfirming(false);
+              onRemove();
+            }}
+          >
+            Delete
+          </button>
+          <button type="button" onClick={() => setConfirming(false)}>
+            Cancel
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** The puzzles of one tab. `empty` is the message for a list with no puzzle. */
+type TabsProps = {
+  personal: boolean;
+  onPersonal: (personal: boolean) => void;
+  /** The number of puzzles in each collection that is loaded. */
+  counts: { examples?: number; drafts?: number };
+};
+
+function Tabs({ personal, onPersonal, counts }: TabsProps) {
+  return (
+    <div className={styles.collections} aria-label="Collections">
+      <button type="button" aria-pressed={!personal} onClick={() => onPersonal(false)}>
+        <BookOpen size={15} aria-hidden="true" />
+        Examples {counts.examples !== undefined && <small>{counts.examples}</small>}
+      </button>
+      <button type="button" aria-pressed={personal} onClick={() => onPersonal(true)}>
+        <FilePenLine size={15} aria-hidden="true" />
+        My drafts {counts.drafts !== undefined && <small>{counts.drafts}</small>}
+      </button>
+    </div>
+  );
+}
+
+type Collection = { entries: Entry[] | undefined; error: string; empty: string; note: string };
+const NO_MATCH = "No puzzles match. Try another title or character.";
+
+/** Loads the examples and the drafts. Gives the collection that the user selected. */
+function useCollection({ draftId, onOpen }: Props, personal: boolean, setupOnly: boolean) {
   const [examples, setExamples] = useState<readonly PuzzleExample[]>();
   const [exampleError, setExampleError] = useState("");
   const [drafts, setDrafts] = useState<Draft[]>();
-  const [personal, setPersonal] = useState(false);
-  const [query, setQuery] = useState("");
-  const [setupOnly, setSetupOnly] = useState(false);
-  const [removing, setRemoving] = useState<string>();
-  const [error, setError] = useState("");
+  const [draftError, setDraftError] = useState("");
+  const mounted = useRef(true);
   useEffect(() => {
-    const dialog = modal.current!;
-    dialog.showModal();
-    dialog.querySelector("input")?.focus();
+    mounted.current = true;
     void loadExamples().then(setExamples, () =>
       setExampleError("Couldn’t load the examples. Reopen the library to try again."),
     );
-    void loadDrafts().then(setDrafts, () => setError("Local drafts are unavailable in this browser."));
-    return () => dialog.close();
+    void loadDrafts().then(setDrafts, () => setDraftError("Local drafts are unavailable in this browser."));
+    return () => {
+      mounted.current = false;
+    };
   }, []);
 
   const remove = async (id: string) => {
     try {
       await deleteDraft(id);
-      if (!modal.current) return;
+      if (!mounted.current) return;
       if (id === draftId) onOpen(blankPuzzle);
       else setDrafts((all) => all?.filter((entry) => entry.id !== id));
     } catch {
-      setError("Couldn’t delete the draft.");
+      setDraftError("Couldn’t delete the draft.");
     }
-    setRemoving(undefined);
   };
+  const collection: Collection = personal
+    ? {
+        entries: drafts?.map(({ id, doc }) => {
+          const open = () => onOpen({ source: { kind: "draft", id }, doc });
+          return { id, label: puzzleTitle(doc), data: doc, open };
+        }),
+        error: draftError,
+        empty: drafts?.length ? NO_MATCH : "Edit a puzzle to start a local draft.",
+        note: "Drafts live in this browser. Export JSON to share a puzzle.",
+      }
+    : {
+        entries: examples?.map(({ id, label, data }) => {
+          const open = () => onOpen(openExample({ id, label, data }, setupOnly));
+          return { id, label, data, open };
+        }),
+        error: exampleError,
+        empty: NO_MATCH,
+        note: "Editing an example creates a separate draft in this browser.",
+      };
+  return { collection, counts: { examples: examples?.length, drafts: drafts?.length }, remove };
+}
 
-  const entries = personal
-    ? (drafts ?? []).map(({ id, doc }) => ({
-        id,
-        data: doc,
-        label: doc.title || "Untitled puzzle",
-        open: () => onOpen({ source: { kind: "draft", id }, doc }),
-      }))
-    : (examples ?? []).map((example) => ({ ...example, open: () => onOpen(openExample(example, setupOnly)) }));
-  const message = personal ? error : exampleError;
-  const loading = personal ? !drafts : !examples;
+export function PuzzleLibrary(props: Props) {
+  const [personal, setPersonal] = useState(false);
+  const [query, setQuery] = useState("");
+  const [setupOnly, setSetupOnly] = useState(false);
+  const { collection, counts, remove } = useCollection(props, personal, setupOnly);
+  const { entries, error } = collection;
   const search = query
     .toLowerCase()
     .trim()
     .replace(/^#0*(?=\d)/, "");
-  const matches = entries.filter(
-    ({ label, data, id }) =>
-      label.toLowerCase().includes(search) ||
-      (!personal && id.includes(search)) ||
-      data.script.some((role) => role.toLowerCase().includes(search)),
-  );
-
+  const found = entries?.filter((entry) => matches(entry, search, personal)) ?? [];
   return (
-    <dialog ref={modal} className={styles.dialog} aria-labelledby="library-title" onCancel={onClose}>
+    <Modal className={styles.dialog} aria-labelledby="library-title" focus="input" onClose={props.onClose}>
       <header className="section-heading">
         <div>
           <span className="eyebrow">Collection</span>
           <h2 id="library-title">Puzzle library</h2>
         </div>
-        <button type="button" aria-label="Close library" onClick={onClose}>
+        <button type="button" aria-label="Close library" onClick={props.onClose}>
           <X size={17} />
         </button>
       </header>
-      <div className={styles.collections} aria-label="Collections">
-        <button type="button" aria-pressed={!personal} onClick={() => setPersonal(false)}>
-          <BookOpen size={15} aria-hidden="true" />
-          Examples {examples && <small>{examples.length}</small>}
-        </button>
-        <button type="button" aria-pressed={personal} onClick={() => setPersonal(true)}>
-          <FilePenLine size={15} aria-hidden="true" />
-          My drafts {drafts && <small>{drafts.length}</small>}
-        </button>
-      </div>
+      <Tabs personal={personal} onPersonal={setPersonal} counts={counts} />
       <label className={styles.search}>
         <Search size={16} aria-hidden="true" />
         <input
@@ -112,50 +187,15 @@ export function PuzzleLibrary({ draftId, onOpen, onClose }: Props) {
           </span>
         </label>
       )}
-      {message && <p role="alert">{message}</p>}
-      {loading && !message && <p role="status">Loading puzzles…</p>}
+      {error && <p role="alert">{error}</p>}
+      {!entries && !error && <p role="status">Loading puzzles…</p>}
       <ul className={styles.entries} key={String(personal)}>
-        {matches.map(({ label, id, data, open }) => (
-          <li key={id}>
-            <button type="button" onClick={open}>
-              <span>
-                {label}
-                <small>
-                  {data.players.length} players · {data.script.length} characters
-                </small>
-              </span>
-              <ChevronRight size={16} aria-hidden="true" />
-            </button>
-            {personal &&
-              (removing === id ? (
-                <div>
-                  <button type="button" onClick={() => void remove(id)}>
-                    Delete
-                  </button>
-                  <button type="button" onClick={() => setRemoving(undefined)}>
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <button type="button" onClick={() => setRemoving(id)} aria-label={`Delete draft ${label}`}>
-                  <Trash2 size={15} />
-                </button>
-              ))}
-          </li>
+        {found.map((entry) => (
+          <EntryRow key={entry.id} entry={entry} onRemove={personal ? () => void remove(entry.id) : undefined} />
         ))}
-        {!loading && matches.length === 0 && (
-          <li>
-            {personal && !drafts?.length
-              ? "Edit a puzzle to start a local draft."
-              : "No puzzles match. Try another title or character."}
-          </li>
-        )}
+        {entries && found.length === 0 && <li>{collection.empty}</li>}
       </ul>
-      <footer>
-        {personal
-          ? "Drafts live in this browser. Export JSON to share a puzzle."
-          : "Editing an example creates a separate draft in this browser."}
-      </footer>
-    </dialog>
+      <footer>{collection.note}</footer>
+    </Modal>
   );
 }

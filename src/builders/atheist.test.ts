@@ -2,12 +2,12 @@ import { beforeAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildFromDoc } from "./buildFromDoc";
-import { KissatBackend } from "../model/sat";
+import { loadKissat, type SatBackend } from "../model/sat";
 import { validatePuzzleDoc } from "../schema/validate";
 
-let backend: KissatBackend;
+let backend: SatBackend;
 beforeAll(async () => {
-  backend = await KissatBackend.create();
+  backend = await loadKissat();
 });
 
 // A game with the Atheist has no evil characters.
@@ -54,7 +54,7 @@ test("only the right game of puzzle 30 can be a game without the Atheist", async
         join(import.meta.dir, "..", "examples", `puzzle-30-the-babel-fish-is-a-dead-giveaway-${side}.json`),
         "utf8",
       ),
-    );
+    ) as Record<string, unknown>;
   expect(await worldCount({ ...load("left"), setup: "standard" })).toBe(0);
   expect(await worldCount({ ...load("right"), setup: "standard" })).toBe(1);
 });

@@ -1,95 +1,144 @@
 import styles from "./RolePicker.module.css";
-import { useEffect, useId, useLayoutEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useId, useLayoutEffect, useState, type KeyboardEvent } from "react";
 import { CharacterArt, characterColor } from "./CharacterArt";
 import { canonicalRoleName, normalizeRoleName } from "../state/scriptRoles";
 
 export function sortedRoleNames(roles: readonly string[]): string[] {
-  return [...new Set(roles)].sort((left, right) => left.localeCompare(right));
+  const names = [...new Set(roles)];
+  names.sort((left, right) => left.localeCompare(right));
+  return names;
 }
 
-function roleOptionsWithValue(options: readonly string[], value: string | undefined): string[] {
-  const canonicalValue = canonicalRoleName(value);
-  return sortedRoleNames(canonicalValue === undefined ? options : [canonicalValue, ...options]);
-}
-
-export function RoleTypeahead({
-  value,
-  onChange,
-  options,
-  allowEmpty = false,
-  ariaLabel = "Role",
-  placeholder = "Role",
-}: {
+type TypeaheadProps = {
   value: string | undefined;
   onChange: (value: string) => void;
   options: readonly string[];
   allowEmpty?: boolean;
   ariaLabel?: string;
   placeholder?: string;
-}) {
-  const listId = useId();
-  const roleOptions = useMemo(() => roleOptionsWithValue(options, value), [options, value]);
-  const [draft, setDraft] = useState(value ?? "");
-  const [open, setOpen] = useState(false);
-  const [above, setAbove] = useState(false);
-  const [index, setIndex] = useState(0);
-  const query = draft === value ? "" : normalizeRoleName(draft);
-  const matches = open && query ? roleOptions.filter((role) => normalizeRoleName(role).includes(query)) : roleOptions;
+};
+
+/** The open list of suggestions. `typed` is the text that the user typed. `index` is the active suggestion. */
+type Suggesting = { typed?: string; above: boolean; index: number };
+
+/** Tells if the list must open above the control because there is no room below. */
+function opensAbove(input: HTMLInputElement): boolean {
+  const box = input.getBoundingClientRect();
+  return box.top > 240 && window.innerHeight - box.bottom < 180;
+}
+
+function useTypeahead({ value, onChange, options, allowEmpty = false }: TypeaheadProps) {
+  const current = value ?? "";
+  const canonical = canonicalRoleName(value);
+  const roles = sortedRoleNames(canonical === undefined ? options : [canonical, ...options]);
+  const [list, setList] = useState<Suggesting>();
+  // The control shows the value when the user does not type.
+  const draft = list?.typed ?? current;
+  const query = draft === current ? "" : normalizeRoleName(draft);
+  const matches = query ? roles.filter((role) => normalizeRoleName(role).includes(query)) : roles;
+  const active = list && matches[list.index];
+
   const resolve = (raw: string) =>
-    canonicalRoleName(raw) ?? roleOptions.find((role) => role.toLowerCase() === raw.trim().toLowerCase()) ?? raw.trim();
-  const active = open ? matches[index] : undefined;
-  const activeId = active ? `${listId}-${index}` : undefined;
-
-  useEffect(() => setDraft(value ?? ""), [value]);
-  useLayoutEffect(() => {
-    if (!activeId) return;
-    const option = document.getElementById(activeId);
-    const list = option?.parentElement;
-    if (option && list) {
-      if (option.offsetTop < list.scrollTop) list.scrollTop = option.offsetTop;
-      else if (option.offsetTop + option.offsetHeight > list.scrollTop + list.clientHeight)
-        list.scrollTop = option.offsetTop + option.offsetHeight - list.clientHeight;
-    }
-  }, [activeId, active]);
-
-  const reveal = (input: HTMLInputElement) => {
-    const rect = input.getBoundingClientRect();
-    setAbove(rect.top > 240 && window.innerHeight - rect.bottom < 180);
-    setOpen(true);
-    setIndex(Math.max(0, roleOptions.indexOf(value ?? "")));
+    canonicalRoleName(raw) ?? roles.find((role) => role.toLowerCase() === raw.trim().toLowerCase()) ?? raw.trim();
+  const open = (input: HTMLInputElement, typed?: string) => {
+    const index = typed === undefined ? Math.max(0, roles.indexOf(current)) : 0;
+    setList({ typed, above: opensAbove(input), index });
   };
-
-  const commit = (raw = draft) => {
+  const commit = (raw: string) => {
     const role = resolve(raw);
-    const valid = (allowEmpty && !role) || roleOptions.includes(role);
-    setOpen(false);
-    setDraft(valid ? role : (value ?? ""));
-    if (valid && role !== (value ?? "")) onChange(role);
+    setList(undefined);
+    if (role !== current && ((allowEmpty && !role) || roles.includes(role))) onChange(role);
   };
+  const type = (input: HTMLInputElement) => {
+    const role = resolve(input.value);
+    // A complete name selects the character if the name is not the start of a different name.
+    if (roles.includes(role) && !roles.some((other) => other !== role && other.startsWith(role))) commit(role);
+    else {
+      open(input, input.value);
+      if (allowEmpty && !input.value && value) onChange("");
+    }
+  };
+  const move = (input: HTMLInputElement, step: number) => {
+    if (!list) open(input);
+    else if (matches.length) setList({ ...list, index: (list.index + step + matches.length) % matches.length });
+  };
+  return { draft, list, matches, active, open, commit, type, move, close: () => setList(undefined) };
+}
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+type SuggestionsProps = {
+  id: string;
+  roles: readonly string[];
+  list: Suggesting;
+  /** Gives the element identifier of a suggestion. */
+  optionId: (role: string) => string;
+  onPick: (role: string) => void;
+};
+
+function Suggestions({ id, roles, list, optionId, onPick }: SuggestionsProps) {
+  const active = roles[list.index];
+  const activeId = active === undefined ? undefined : optionId(active);
+  // Scrolls the list to show the active suggestion.
+  useLayoutEffect(() => {
+    const option = activeId === undefined ? null : document.getElementById(activeId);
+    const box = option?.parentElement;
+    if (!option || !box) return;
+    const bottom = option.offsetTop + option.offsetHeight - box.clientHeight;
+    box.scrollTop = Math.min(option.offsetTop, Math.max(box.scrollTop, bottom));
+  }, [activeId]);
+  return (
+    <ul
+      id={id}
+      role="listbox"
+      aria-label="Character suggestions"
+      data-above={list.above}
+      onMouseDown={(event) => event.preventDefault()}
+    >
+      {roles.map((role) => (
+        <li
+          role="option"
+          data-ability={role}
+          aria-selected={role === active}
+          key={role}
+          id={optionId(role)}
+          onClick={(event) => {
+            // A label that contains the list must not open the list again.
+            event.preventDefault();
+            onPick(role);
+          }}
+          data-color={characterColor(role)}
+        >
+          <CharacterArt role={role} />
+          {role}
+        </li>
+      ))}
+      {roles.length === 0 && <li role="presentation">No matching character</li>}
+    </ul>
+  );
+}
+
+export function RoleTypeahead(props: TypeaheadProps) {
+  const listId = useId();
+  const optionId = (role: string) => `${listId}-${normalizeRoleName(role)}`;
+  const { draft, list, matches, active, open, commit, type, move, close } = useTypeahead(props);
+  const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     switch (event.key) {
       case "ArrowDown":
       case "ArrowUp":
-        event.preventDefault();
-        if (!open) reveal(event.currentTarget);
-        else if (matches.length) {
-          const move = event.key === "ArrowDown" ? 1 : -1;
-          setIndex((index + move + matches.length) % matches.length);
-        }
+        move(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
         break;
       case "Enter":
-        event.preventDefault();
         commit(active ?? draft);
         break;
       case "Escape":
-        if (!open) return;
-        event.preventDefault();
-        setDraft(value ?? "");
-        setOpen(false);
+        // A closed list lets the key close the panel that contains the control.
+        if (!list) return;
+        close();
+        break;
+      default:
+        return;
     }
+    event.preventDefault();
   };
-
   return (
     <div className={styles.picker}>
       <input
@@ -97,99 +146,45 @@ export function RoleTypeahead({
         role="combobox"
         autoComplete="off"
         value={draft}
-        aria-label={ariaLabel}
-        placeholder={placeholder}
+        aria-label={props.ariaLabel ?? "Role"}
+        placeholder={props.placeholder ?? "Role"}
         aria-autocomplete="list"
-        aria-expanded={open}
-        aria-controls={open ? listId : undefined}
-        aria-activedescendant={activeId}
-        onFocus={(event) => reveal(event.currentTarget)}
+        aria-expanded={list !== undefined}
+        aria-controls={list && listId}
+        aria-activedescendant={active === undefined ? undefined : optionId(active)}
+        onFocus={(event) => open(event.currentTarget)}
         onClick={(event) => {
-          if (!open) reveal(event.currentTarget);
+          if (!list) open(event.currentTarget);
         }}
-        onChange={(event) => {
-          const input = event.target.value;
-          setDraft(input);
-          setOpen(true);
-          setIndex(0);
-          const role = resolve(input);
-          if (
-            role &&
-            roleOptions.includes(role) &&
-            !roleOptions.some((candidate) => candidate !== role && candidate.startsWith(role))
-          )
-            commit(role);
-          else if (allowEmpty && !input && value) onChange("");
-        }}
-        onBlur={() => commit()}
-        onKeyDown={handleKeyDown}
+        onChange={(event) => type(event.target)}
+        onBlur={() => commit(draft)}
+        onKeyDown={keyDown}
       />
-      {open && (
-        <ul
-          id={listId}
-          role="listbox"
-          aria-label="Character suggestions"
-          data-above={above}
-          onMouseDown={(event) => event.preventDefault()}
-        >
-          {matches.map((role, i) => (
-            <li
-              role="option"
-              data-ability={role}
-              aria-selected={i === index}
-              key={role}
-              id={`${listId}-${i}`}
-              onClick={(event) => {
-                event.preventDefault();
-                commit(role);
-              }}
-              data-color={characterColor(role)}
-            >
-              <CharacterArt role={role} />
-              {role}
-            </li>
-          ))}
-          {!matches.length && <li role="presentation">No matching character</li>}
-        </ul>
-      )}
+      {list && <Suggestions id={listId} roles={matches} list={list} optionId={optionId} onPick={commit} />}
     </div>
   );
 }
 
-export function RoleListEditor({
-  value,
-  onChange,
-  options,
-  label,
-  maxSelections,
-}: {
+type ListProps = {
   value: readonly string[];
   onChange: (value: readonly string[]) => void;
   options: readonly string[];
   label: string;
   maxSelections?: number;
-}) {
-  const [addKey, setAddKey] = useState(0);
+};
+
+export function RoleListEditor({ value, onChange, options, label, maxSelections = Infinity }: ListProps) {
   const selected = sortedRoleNames(value);
-  const selectedSet = new Set(selected);
-  const availableOptions = sortedRoleNames(options.filter((role) => !selectedSet.has(role)));
-  const atLimit = maxSelections !== undefined && selected.length >= maxSelections;
-
-  const addRole = (role: string) => {
-    if (role === "" || selectedSet.has(role) || atLimit) return;
-    onChange([...selected, role]);
-    setAddKey((key) => key + 1);
-  };
-
-  const removeRole = (role: string) => {
-    onChange(selected.filter((entry) => entry !== role));
-  };
-
   return (
     <div className={`${styles.root} role-list-editor`}>
       <div className="role-chip-list" aria-label={label}>
         {selected.map((role) => (
-          <button key={role} type="button" className="role-chip" onClick={() => removeRole(role)}>
+          <button
+            key={role}
+            type="button"
+            className="role-chip"
+            onClick={() => onChange(selected.filter((entry) => entry !== role))}
+          >
             <CharacterArt role={role} />
             {role}
             <span aria-hidden="true">×</span>
@@ -197,12 +192,13 @@ export function RoleListEditor({
         ))}
         {selected.length === 0 && <span className="role-chip-empty">No roles selected.</span>}
       </div>
-      {!atLimit && (
+      {selected.length < maxSelections && (
         <RoleTypeahead
-          key={addKey}
           value=""
-          onChange={addRole}
-          options={availableOptions}
+          onChange={(role) => {
+            if (role) onChange([...selected, role]);
+          }}
+          options={options.filter((role) => !selected.includes(role))}
           allowEmpty
           ariaLabel={`Add ${label}`}
           placeholder="Add role"

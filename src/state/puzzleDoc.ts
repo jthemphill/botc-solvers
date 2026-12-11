@@ -1,4 +1,16 @@
-import { type Claim, type PuzzleDoc, type TimelineEventDoc, withoutName } from "../schema/puzzleDoc";
+import type { Timing } from "../model/timing";
+import type { Field, Fields, Kind } from "../schema/claimField";
+import {
+  type Claim,
+  claimFields,
+  type FieldRecord,
+  gainedFields,
+  isRecord,
+  listOf,
+  listValue,
+  type PuzzleDoc,
+  type TimelineEventDoc,
+} from "../schema/puzzleDoc";
 import type { SerializableWorld, SolveSummary } from "../worker/protocol";
 import { scriptWithProtectedRoles, withProtectedScript } from "./scriptRoles";
 
@@ -7,31 +19,37 @@ export type SolverState =
   | { phase: "done"; worlds: readonly SerializableWorld[]; summary: SolveSummary }
   | { phase: "failed"; message: string };
 
-export interface PuzzleState {
+export type PuzzleState = {
   readonly doc: PuzzleDoc;
   readonly solver: SolverState;
-}
+};
 
-export type PuzzleDocAction =
-  | { type: "load"; doc: PuzzleDoc }
-  | { type: "setTitle"; title: string }
-  | { type: "setPlayerCount"; count: number }
-  | { type: "addPlayer"; name: string }
-  | { type: "removePlayer"; index: number }
-  | { type: "renamePlayer"; index: number; name: string }
-  | { type: "movePlayer"; index: number; direction: "up" | "down" }
-  | { type: "movePlayerTo"; fromIndex: number; toIndex: number }
-  | { type: "setSetup"; setup: PuzzleDoc["setup"] }
-  | { type: "setNoKillSinking"; noKillSinking: PuzzleDoc["noKillSinking"] }
-  | { type: "setUniqueCharacters"; uniqueCharacters: PuzzleDoc["uniqueCharacters"] }
-  | { type: "setScript"; script: readonly string[] }
-  | { type: "setConstraints"; constraints: PuzzleDoc["constraints"] }
-  | { type: "setTimeline"; timeline: PuzzleDoc["timeline"] }
-  | { type: "addClaim"; claim: Claim }
-  | { type: "updateClaim"; index: number; claim: Claim }
-  | { type: "removeClaim"; index: number };
+/** The data of each document action. */
+type DocActions = {
+  load: { doc: PuzzleDoc };
+  setTitle: { title: string };
+  setPlayerCount: { count: number };
+  addPlayer: { name: string };
+  removePlayer: { index: number };
+  renamePlayer: { index: number; name: string };
+  movePlayer: { index: number; direction: "up" | "down" };
+  movePlayerTo: { fromIndex: number; toIndex: number };
+  setSetup: { setup: PuzzleDoc["setup"] };
+  setNoKillSinking: { noKillSinking: PuzzleDoc["noKillSinking"] };
+  setUniqueCharacters: { uniqueCharacters: PuzzleDoc["uniqueCharacters"] };
+  setScript: { script: readonly string[] };
+  setConstraints: { constraints: PuzzleDoc["constraints"] };
+  setTimeline: { timeline: PuzzleDoc["timeline"] };
+  addClaim: { claim: Claim };
+  updateClaim: { index: number; claim: Claim };
+  removeClaim: { index: number };
+};
 
-export type SolveAction =
+export type PuzzleDocAction<T extends keyof DocActions = keyof DocActions> = {
+  [K in T]: { type: K } & DocActions[K];
+}[T];
+
+type SolveAction =
   | { type: "solve"; status: "started"; doc: PuzzleDoc }
   | { type: "solve"; status: "succeeded"; doc: PuzzleDoc; worlds: readonly SerializableWorld[]; summary: SolveSummary }
   | { type: "solve"; status: "failed"; doc: PuzzleDoc; message: string };
@@ -56,516 +74,212 @@ function defaultPlayerName(existing: readonly string[]): string {
   }
 }
 
-function rewriteName(claim: Claim, oldName: string, newName: string): Claim {
-  const remap = (s: string) => (s === oldName ? newName : s);
-  const remapArr = (arr: readonly string[]) => arr.map(remap);
-  claim = {
-    ...claim,
-    knownEvilTwin: claim.knownEvilTwin === undefined ? undefined : remap(claim.knownEvilTwin),
-    nightwatchmanPings: claim.nightwatchmanPings?.map((ping) => ({ ...ping, player: remap(ping.player) })),
-  } as Claim;
-  const name = claim.name === oldName ? newName : claim.name;
+/** Returns the new name of a player. The result `undefined` removes the player. */
+type Rename = (player: string) => string | undefined;
 
-  switch (claim.type) {
-    case "Assassin":
-      return { ...claim, name, target: claim.target ? remap(claim.target) : claim.target };
-    case "Investigator":
-      return { ...claim, name, among: remapArr(claim.among) };
-    case "Librarian":
-      return { ...claim, name, among: claim.among ? remapArr(claim.among) : claim.among };
-    case "Washerwoman":
-      return { ...claim, name, among: remapArr(claim.among) };
-    case "Chambermaid":
-      return {
-        ...claim,
-        name,
-        checks: claim.checks?.map((c) => ({ ...c, left: remap(c.left), right: remap(c.right) })),
-      };
-    case "Knight":
-      return { ...claim, name, noDemonAmong: remapArr(claim.noDemonAmong) };
-    case "Innkeeper":
-      return {
-        ...claim,
-        name,
-        choices: claim.choices?.map((choice) => ({ ...choice, players: remapArr(choice.players) })),
-      };
-    case "Devil's Advocate":
-    case "Sailor":
-      return {
-        ...claim,
-        name,
-        choices: claim.choices?.map((choice) => ({ ...choice, player: remap(choice.player) })),
-      };
-    case "Godfather":
-      return {
-        ...claim,
-        name,
-        choices: claim.choices?.map((choice) => ({ ...choice, player: remap(choice.player) })),
-      };
-    case "Grandmother":
-      return { ...claim, name, grandchild: claim.grandchild ? remap(claim.grandchild) : claim.grandchild };
-    case "Moonchild":
-      return { ...claim, name, chosen: claim.chosen ? remap(claim.chosen) : claim.chosen };
-    case "Noble":
-      return {
-        ...claim,
-        name,
-        oneEvilAmong: claim.oneEvilAmong ? remapArr(claim.oneEvilAmong) : claim.oneEvilAmong,
-        among: claim.among ? remapArr(claim.among) : claim.among,
-      };
-    case "Nightwatchman":
-      return { ...claim, name, chosen: claim.chosen === undefined ? undefined : remap(claim.chosen) };
-    case "Philosopher":
-      return {
-        ...claim,
-        name,
-        gained:
-          claim.gained === undefined
-            ? undefined
-            : withoutName(rewriteName({ ...claim.gained, name: claim.name } as Claim, oldName, newName)),
-      };
-    case "Undertaker":
-      return { ...claim, name, player: claim.player ? remap(claim.player) : claim.player };
-    case "Dreamer":
-      return { ...claim, name, player: claim.player ? remap(claim.player) : claim.player };
-    case "Sage":
-      return { ...claim, name, demonAmong: claim.demonAmong ? remapArr(claim.demonAmong) : claim.demonAmong };
-    case "Slayer":
-      return { ...claim, name, target: claim.target ? remap(claim.target) : claim.target };
-    case "Professor":
-      return { ...claim, name, target: claim.target ? remap(claim.target) : claim.target };
-    case "Snake Charmer":
-      return {
-        ...claim,
-        name,
-        checks: claim.checks.map((c) => ({ ...c, player: remap(c.player) })),
-      };
-    case "Steward":
-      return { ...claim, name, goodPlayer: claim.goodPlayer ? remap(claim.goodPlayer) : claim.goodPlayer };
-    case "Seamstress":
-      return { ...claim, name, among: claim.among.map(remap) };
-    case "Juggler": {
-      const guesses: Record<string, string> = {};
-      for (const [p, r] of Object.entries(claim.guesses)) guesses[remap(p)] = r;
-      return { ...claim, name, guesses };
-    }
-    case "FortuneTeller":
-      return {
-        ...claim,
-        name,
-        checks: claim.checks.map((c) => ({ ...c, left: remap(c.left), right: remap(c.right) })),
-      };
-    case "Flowergirl":
-      return {
-        ...claim,
-        name,
-        votes: claim.votes?.map((vote) => ({ ...vote, voters: vote.voters.map(remap) })),
-      };
-    case "VillageIdiot":
-      return { ...claim, name, checks: claim.checks.map((c) => ({ ...c, player: remap(c.player) })) };
-    case "Puzzlemaster":
-      return {
-        ...claim,
-        name,
-        guesses: claim.guesses?.map((guess) => ({
-          ...guess,
-          player: remap(guess.player),
-          learnedDemon: remap(guess.learnedDemon),
-        })),
-      };
-    case "Balloonist":
-      return {
-        ...claim,
-        name,
-        differentCharacterTypePairs: claim.differentCharacterTypePairs.map(
-          (p) => [remap(p[0]), remap(p[1])] as readonly [string, string],
-        ),
-      };
-    default:
-      return { ...claim, name };
-  }
+function renameAll(value: unknown, rename: Rename): string[] {
+  return listOf(value).flatMap((player) => (typeof player === "string" ? (rename(player) ?? []) : []));
 }
 
-function removeNameFromClaim(claim: Claim, name: string): Claim | undefined {
-  if (claim.name === name) return undefined;
-  if (claim.knownEvilTwin === name) claim = { ...claim, knownEvilTwin: undefined } as Claim;
-  if (claim.nightwatchmanPings?.some((ping) => ping.player === name)) {
-    const pings = claim.nightwatchmanPings.filter((ping) => ping.player !== name);
-    claim = { ...claim, nightwatchmanPings: pings.length > 0 ? pings : undefined };
-  }
-  // Remove references to the deleted player. Keep the claim.
-  const stripArr = (arr: readonly string[] | undefined) => arr?.filter((n) => n !== name);
-  switch (claim.type) {
-    case "Assassin":
-      return claim.target === name ? { ...claim, target: undefined } : claim;
-    case "Investigator":
-    case "Librarian":
-    case "Washerwoman":
-      return { ...claim, among: stripArr(claim.among) ?? [] } as Claim;
-    case "Chambermaid":
-      return { ...claim, checks: claim.checks?.filter((c) => c.left !== name && c.right !== name) };
-    case "Knight":
-      return { ...claim, noDemonAmong: stripArr(claim.noDemonAmong) ?? [] };
-    case "Innkeeper":
-      return {
-        ...claim,
-        choices: claim.choices?.map((choice) => ({ ...choice, players: choice.players.filter((p) => p !== name) })),
-      };
-    case "Devil's Advocate":
-    case "Sailor":
-      return { ...claim, choices: claim.choices?.filter((choice) => choice.player !== name) };
-    case "Godfather":
-      return { ...claim, choices: claim.choices?.filter((choice) => choice.player !== name) };
-    case "Grandmother":
-      return claim.grandchild === name ? { ...claim, grandchild: undefined } : claim;
-    case "Moonchild":
-      return claim.chosen === name ? { ...claim, chosen: undefined } : claim;
-    case "Noble":
-      return {
-        ...claim,
-        oneEvilAmong: stripArr(claim.oneEvilAmong),
-        among: stripArr(claim.among),
-      };
-    case "Nightwatchman":
-      return claim.chosen === name ? { ...claim, chosen: undefined } : claim;
-    case "Philosopher": {
-      const gained =
-        claim.gained === undefined
-          ? undefined
-          : removeNameFromClaim({ ...claim.gained, name: claim.name } as Claim, name);
-      return { ...claim, gained: gained === undefined ? undefined : withoutName(gained) };
-    }
-    case "Steward":
-      return claim.goodPlayer === name ? { ...claim, goodPlayer: undefined } : claim;
-    case "Juggler": {
-      const guesses: Record<string, string> = {};
-      for (const [p, r] of Object.entries(claim.guesses)) if (p !== name) guesses[p] = r;
-      return { ...claim, guesses };
-    }
-    case "Seamstress":
-      return claim.among.includes(name) ? { ...claim, among: [] } : claim;
-    case "FortuneTeller":
-      return { ...claim, checks: claim.checks.filter((c) => c.left !== name && c.right !== name) };
-    case "Flowergirl":
-      return {
-        ...claim,
-        votes: claim.votes?.map((vote) => ({ ...vote, voters: vote.voters.filter((p) => p !== name) })),
-      };
-    case "VillageIdiot":
-      return { ...claim, checks: claim.checks.filter((c) => c.player !== name) };
-    case "Puzzlemaster":
-      return {
-        ...claim,
-        guesses: claim.guesses?.filter((guess) => guess.player !== name && guess.learnedDemon !== name),
-      };
-    case "Dreamer":
-    case "Undertaker":
-      return claim.player === name ? { ...claim, player: undefined } : claim;
-    case "Sage":
-      return { ...claim, demonAmong: stripArr(claim.demonAmong) };
-    case "Slayer":
-      return claim.target === name ? { ...claim, target: undefined } : claim;
-    case "Professor":
-      return claim.target === name ? { ...claim, target: undefined } : claim;
-    case "Snake Charmer":
-      return {
-        ...claim,
-        checks: claim.checks.filter((c) => c.player !== name),
-      };
-    case "Balloonist":
-      return {
-        ...claim,
-        differentCharacterTypePairs: claim.differentCharacterTypePairs.filter(([l, r]) => l !== name && r !== name),
-      };
-    default:
-      return claim;
-  }
+/** Returns the value of one field with new player names. A field kind that has no entry holds no player names. */
+const RENAMERS: { readonly [K in Kind]?: (field: Field<K>, value: unknown, rename: Rename) => unknown } = {
+  player: (_field, value, rename) => (typeof value === "string" ? rename(value) : value),
+  players: (_field, value, rename) => renameAll(value, rename),
+  // A pair that loses one player becomes empty.
+  pair: (_field, value, rename) => {
+    const pair = renameAll(value, rename);
+    return pair.length === listOf(value).length ? pair : [];
+  },
+  pairs: (_field, value, rename) =>
+    listOf(value).flatMap((entry) => {
+      const pair = renameAll(entry, rename);
+      return pair.length === 2 ? [pair] : [];
+    }),
+  guesses: (_field, value, rename) =>
+    Object.fromEntries(
+      Object.entries(isRecord(value) ? value : {}).flatMap(([player, role]) => {
+        const name = rename(player);
+        return name === undefined ? [] : [[name, role]];
+      }),
+    ),
+  rows: (field, value, rename) => {
+    const rows = listOf(value);
+    const kept = rows.flatMap((row) => (isRecord(row) ? (renameRecord(row, field.fields, rename) ?? []) : []));
+    return kept.length === rows.length ? kept : listValue(field, kept);
+  },
+  gained: (_field, value, rename) => (isRecord(value) ? renameRecord(value, gainedFields(value), rename) : value),
+};
+
+function renameField<K extends Kind>(field: Field<K>, value: unknown, rename: Rename): unknown {
+  const renamer = RENAMERS[field.kind];
+  return renamer === undefined ? value : renamer(field, value, rename);
 }
 
-function rewriteTimelineName(timeline: PuzzleDoc["timeline"], oldName: string, newName: string): PuzzleDoc["timeline"] {
-  return timeline?.map((event) => {
-    const next = {
-      ...event,
-      players: event.players.map((player) => (player === oldName ? newName : player)),
-    };
-    return event.caller === undefined ? next : { ...next, caller: event.caller === oldName ? newName : event.caller };
+/** Returns the record with new player names. The result is `undefined` when a required player is removed. */
+function renameRecord<R extends FieldRecord>(record: R, fields: Fields, rename: Rename): R | undefined {
+  const changes: Record<string, unknown> = {};
+  for (const [key, field] of Object.entries(fields)) {
+    if (record[key] === undefined) continue;
+    const value = renameField(field, record[key], rename);
+    if (value === undefined && field.required === true) return undefined;
+    changes[key] = value;
+  }
+  return { ...record, ...changes };
+}
+
+function renameTimeline(timeline: PuzzleDoc["timeline"], rename: Rename): PuzzleDoc["timeline"] {
+  return timeline?.flatMap((event) => {
+    const players = event.players.flatMap((player) => rename(player) ?? []);
+    if (players.length === 0 && event.players.length > 0) return [];
+    return [{ ...event, players, caller: event.caller === undefined ? undefined : rename(event.caller) }];
   });
 }
 
-function removeTimelineNames(timeline: PuzzleDoc["timeline"], removed: ReadonlySet<string>): PuzzleDoc["timeline"] {
-  return timeline
-    ?.map((event) => {
-      const next = {
-        ...event,
-        players: event.players.filter((player) => !removed.has(player)),
-      };
-      if (event.caller === undefined) return next;
-      return removed.has(event.caller) ? { ...next, caller: undefined } : next;
-    })
-    .filter((event) => event.players.length > 0);
+function renamePlayers(state: PuzzleDoc, players: readonly string[], rename: Rename): PuzzleDoc {
+  const claims = state.claims.flatMap((claim) => renameRecord(claim, claimFields(claim), rename) ?? []);
+  return { ...state, players, claims, timeline: renameTimeline(state.timeline, rename) };
 }
 
-export function sortTimelineEvents(timeline: readonly TimelineEventDoc[]): TimelineEventDoc[] {
-  return timeline
-    .map((event, index) => ({ event, index }))
-    .sort(
-      (left, right) =>
-        timelineTimingOrder(left.event.timing) - timelineTimingOrder(right.event.timing) || left.index - right.index,
-    )
-    .map(({ event }) => event);
+function removePlayers(state: PuzzleDoc, removed: readonly string[]): PuzzleDoc {
+  const players = state.players.filter((player) => !removed.includes(player));
+  return renamePlayers(state, players, (player) => (removed.includes(player) ? undefined : player));
 }
 
 function timelineTimingOrder(timing: string): number {
   const match = /^(night|day)_(\d+)$/.exec(timing);
   if (match === null) return Number.MAX_SAFE_INTEGER;
-  const phase = match[1] as "night" | "day";
-  return Number(match[2]) * 2 + (phase === "day" ? 1 : 0);
+  return Number(match[2]) * 2 + (match[1] === "day" ? 1 : 0);
+}
+
+/** Returns the events in the order of their timings. Events with the same timing keep their order. */
+export function sortTimelineEvents(timeline: readonly TimelineEventDoc[]): TimelineEventDoc[] {
+  return timeline.toSorted((left, right) => timelineTimingOrder(left.timing) - timelineTimingOrder(right.timing));
+}
+
+/** Returns the event with the players of the puzzle only. An event that is not a night death has one player. */
+function normalizeEvent(event: TimelineEventDoc, players: readonly string[]): TimelineEventDoc {
+  const eventPlayers = [...new Set(event.players)].filter((player) => players.includes(player));
+  return {
+    ...event,
+    players: event.type === "nightDeath" ? eventPlayers : eventPlayers.slice(0, 1),
+    caller: event.caller === undefined || players.includes(event.caller) ? event.caller : undefined,
+  };
 }
 
 function normalizeTimeline(timeline: PuzzleDoc["timeline"], players: readonly string[]): PuzzleDoc["timeline"] {
-  const knownPlayers = new Set(players);
   const normalized = (timeline ?? [])
-    .map<TimelineEventDoc>((event) => {
-      const eventPlayers = event.players.filter(
-        (player, index) => knownPlayers.has(player) && event.players.indexOf(player) === index,
-      );
-      return {
-        ...event,
-        players: event.type === "nightDeath" ? eventPlayers : eventPlayers.slice(0, 1),
-        caller: event.caller === undefined || knownPlayers.has(event.caller) ? event.caller : undefined,
-      };
-    })
+    .map((event) => normalizeEvent(event, players))
     .filter((event) => event.players.length > 0 || event.type === "nightDeath");
   return normalized.length === 0 ? undefined : sortTimelineEvents(normalized);
 }
 
-function slayerShotEventForClaim(claim: Claim): TimelineEventDoc | undefined {
-  if (claim.type !== "Slayer" || claim.killed !== true || claim.target === undefined || claim.target === "") {
+type SlayerShot = { readonly timing: Timing; readonly target: string };
+
+/** Returns the shot of a Slayer claim that killed its target. */
+function slayerShot(claim: Claim | undefined): SlayerShot | undefined {
+  if (claim?.type !== "Slayer" || claim.killed !== true || claim.target === undefined || claim.target === "")
     return undefined;
-  }
-  return { timing: claim.timing ?? "day_1", type: "slayerShot", players: [claim.target] };
+  return { timing: claim.timing ?? "day_1", target: claim.target };
 }
 
-function removeSlayerShotEvent(
-  timeline: PuzzleDoc["timeline"],
-  claim: Claim | undefined,
-  players: readonly string[],
-): PuzzleDoc["timeline"] {
-  const slayerShot = claim === undefined ? undefined : slayerShotEventForClaim(claim);
-  if (slayerShot === undefined) return timeline;
-
-  const next = (timeline ?? []).flatMap((event) => {
-    if (
-      event.type !== "slayerShot" ||
-      event.timing !== slayerShot.timing ||
-      !event.players.includes(slayerShot.players[0] as string)
-    ) {
-      return [event];
-    }
-    const players = event.players.filter((player) => player !== slayerShot.players[0]);
-    return players.length === 0 ? [] : [{ ...event, players }];
-  });
-
-  return normalizeTimeline(next, players);
+function isShotEvent(event: TimelineEventDoc, shot: SlayerShot): boolean {
+  return event.type === "slayerShot" && event.timing === shot.timing && event.players.includes(shot.target);
 }
 
-function ensureSlayerShotEvent(
-  timeline: PuzzleDoc["timeline"],
-  claim: Claim | undefined,
-  players: readonly string[],
-): PuzzleDoc["timeline"] {
-  const slayerShot = claim === undefined ? undefined : slayerShotEventForClaim(claim);
-  if (slayerShot === undefined) return timeline;
-
-  const existing = timeline?.some(
-    (event) =>
-      event.type === slayerShot.type &&
-      event.timing === slayerShot.timing &&
-      event.players.includes(slayerShot.players[0] as string),
+function removeSlayerShotEvent(state: PuzzleDoc, claim: Claim | undefined): PuzzleDoc["timeline"] {
+  const shot = slayerShot(claim);
+  if (shot === undefined) return state.timeline;
+  // The normalization removes an event that has no players.
+  const timeline = state.timeline?.map((event) =>
+    isShotEvent(event, shot) ? { ...event, players: event.players.filter((player) => player !== shot.target) } : event,
   );
-  if (existing) return timeline;
-  return normalizeTimeline([...(timeline ?? []), slayerShot], players);
+  return normalizeTimeline(timeline, state.players);
 }
 
-function syncSlayerShotEvent(
-  timeline: PuzzleDoc["timeline"],
-  oldClaim: Claim | undefined,
-  newClaim: Claim | undefined,
-  players: readonly string[],
-): PuzzleDoc["timeline"] {
-  return ensureSlayerShotEvent(removeSlayerShotEvent(timeline, oldClaim, players), newClaim, players);
+function ensureSlayerShotEvent(state: PuzzleDoc, claim: Claim): PuzzleDoc["timeline"] {
+  const shot = slayerShot(claim);
+  if (shot === undefined || state.timeline?.some((event) => isShotEvent(event, shot))) return state.timeline;
+  const event: TimelineEventDoc = { timing: shot.timing, type: "slayerShot", players: [shot.target] };
+  return normalizeTimeline([...(state.timeline ?? []), event], state.players);
 }
 
-function normalizeClaim(claim: Claim): Claim {
-  const { registers: _registers, ...claimWithoutLegacyRegisters } = claim as Claim & { readonly registers?: boolean };
-  if (claimWithoutLegacyRegisters.type === "FortuneTeller") {
-    claim = {
-      ...claimWithoutLegacyRegisters,
-      checks: claimWithoutLegacyRegisters.checks.map((check) => {
-        const {
-          registers: _checkRegisters,
-          demonRole: _demonRole,
-          ...checkWithoutLegacyOverrides
-        } = check as typeof check & {
-          readonly registers?: boolean;
-          readonly demonRole?: string;
-        };
-        return checkWithoutLegacyOverrides;
-      }),
-    };
-  } else {
-    claim = claimWithoutLegacyRegisters;
-  }
-  if (claim.type === "Slayer") {
-    const { gameContinued: _gameContinued, ...slayerClaim } = claim;
-    return slayerClaim;
-  }
-  return claim;
+function movePlayer(state: PuzzleDoc, fromIndex: number, toIndex: number): PuzzleDoc {
+  const player = state.players[fromIndex];
+  if (player === undefined || fromIndex === toIndex || state.players[toIndex] === undefined) return state;
+  const players = state.players.filter((_, index) => index !== fromIndex);
+  players.splice(toIndex, 0, player);
+  return { ...state, players };
 }
 
-export function docReducer(state: PuzzleDoc, action: PuzzleDocAction): PuzzleDoc {
-  switch (action.type) {
-    case "load": {
-      const claims = action.doc.claims.map(normalizeClaim);
-      return withProtectedScript({
-        ...action.doc,
-        timeline: normalizeTimeline(action.doc.timeline, action.doc.players),
-        claims,
-      });
-    }
-    case "setTitle":
-      return { ...state, title: action.title };
-    case "setPlayerCount": {
-      const target = Math.max(0, Math.floor(action.count));
-      if (target === state.players.length) return state;
+const HANDLERS: { readonly [T in keyof DocActions]: (state: PuzzleDoc, action: PuzzleDocAction<T>) => PuzzleDoc } = {
+  load: (_state, { doc }) => withProtectedScript({ ...doc, timeline: normalizeTimeline(doc.timeline, doc.players) }),
+  setTitle: (state, { title }) => ({ ...state, title }),
+  setPlayerCount: (state, { count }) => {
+    const target = Math.max(0, Math.floor(count));
+    if (target === state.players.length) return state;
+    if (target < state.players.length) return removePlayers(state, state.players.slice(target));
+    const players = [...state.players];
+    while (players.length < target) players.push(defaultPlayerName(players));
+    return { ...state, players };
+  },
+  addPlayer: (state, { name }) =>
+    name === "" || state.players.includes(name) ? state : { ...state, players: [...state.players, name] },
+  removePlayer: (state, { index }) => {
+    const name = state.players[index];
+    return name === undefined ? state : removePlayers(state, [name]);
+  },
+  renamePlayer: (state, { index, name }) => {
+    const oldName = state.players[index];
+    if (oldName === undefined || name === "" || state.players.includes(name)) return state;
+    const players = state.players.map((player) => (player === oldName ? name : player));
+    return renamePlayers(state, players, (player) => (player === oldName ? name : player));
+  },
+  movePlayer: (state, { index, direction }) => movePlayer(state, index, index + (direction === "up" ? -1 : 1)),
+  movePlayerTo: (state, { fromIndex, toIndex }) => movePlayer(state, Math.floor(fromIndex), Math.floor(toIndex)),
+  setSetup: (state, { setup }) => ({ ...state, setup }),
+  setNoKillSinking: (state, { noKillSinking }) => ({ ...state, noKillSinking }),
+  setUniqueCharacters: (state, { uniqueCharacters }) => ({ ...state, uniqueCharacters }),
+  setScript: (state, { script }) => ({ ...state, script: scriptWithProtectedRoles(script, state) }),
+  setConstraints: (state, { constraints }) => withProtectedScript({ ...state, constraints }),
+  setTimeline: (state, { timeline }) => ({ ...state, timeline: normalizeTimeline(timeline, state.players) }),
+  addClaim: (state, { claim }) =>
+    withProtectedScript({
+      ...state,
+      claims: [...state.claims, claim],
+      timeline: ensureSlayerShotEvent(state, claim),
+    }),
+  updateClaim: (state, { index, claim }) => {
+    const timeline = removeSlayerShotEvent(state, state.claims[index]);
+    return withProtectedScript({
+      ...state,
+      claims: state.claims.map((old, i) => (i === index ? claim : old)),
+      timeline: ensureSlayerShotEvent({ ...state, timeline }, claim),
+    });
+  },
+  removeClaim: (state, { index }) => ({
+    ...state,
+    claims: state.claims.filter((_, i) => i !== index),
+    timeline: removeSlayerShotEvent(state, state.claims[index]),
+  }),
+};
 
-      if (target > state.players.length) {
-        const players = [...state.players];
-        while (players.length < target) {
-          const name = defaultPlayerName(players);
-          players.push(name);
-        }
-        return { ...state, players };
-      }
-
-      const removed = new Set(state.players.slice(target));
-      const players = state.players.filter((player) => !removed.has(player));
-      const claims = state.claims.flatMap((claim) => {
-        let next: Claim | undefined = claim;
-        for (const name of removed) {
-          if (next === undefined) break;
-          next = removeNameFromClaim(next, name);
-        }
-        return next === undefined ? [] : [next];
-      });
-      const timeline = removeTimelineNames(state.timeline, removed);
-      return { ...state, players, claims, timeline };
-    }
-    case "addPlayer":
-      if (!action.name || state.players.includes(action.name)) return state;
-      return {
-        ...state,
-        players: [...state.players, action.name],
-      };
-    case "removePlayer": {
-      const name = state.players[action.index];
-      if (name === undefined) return state;
-      const players = state.players.filter((_, i) => i !== action.index);
-      const claims = state.claims.flatMap((c) => {
-        const next = removeNameFromClaim(c, name);
-        return next === undefined ? [] : [next];
-      });
-      const timeline = removeTimelineNames(state.timeline, new Set([name]));
-      return { ...state, players, claims, timeline };
-    }
-    case "renamePlayer": {
-      const oldName = state.players[action.index];
-      if (oldName === undefined || !action.name || state.players.includes(action.name)) return state;
-      const players = state.players.map((n, i) => (i === action.index ? action.name : n));
-      const claims = state.claims.map((c) => rewriteName(c, oldName, action.name));
-      const timeline = rewriteTimelineName(state.timeline, oldName, action.name);
-      return { ...state, players, claims, timeline };
-    }
-    case "movePlayer": {
-      const dir = action.direction === "up" ? -1 : 1;
-      const j = action.index + dir;
-      if (j < 0 || j >= state.players.length) return state;
-      const players = [...state.players];
-      const tmp = players[action.index] as string;
-      players[action.index] = players[j] as string;
-      players[j] = tmp;
-      return { ...state, players };
-    }
-    case "movePlayerTo": {
-      const fromIndex = Math.floor(action.fromIndex);
-      const toIndex = Math.floor(action.toIndex);
-      if (
-        fromIndex === toIndex ||
-        fromIndex < 0 ||
-        toIndex < 0 ||
-        fromIndex >= state.players.length ||
-        toIndex >= state.players.length
-      ) {
-        return state;
-      }
-      const players = [...state.players];
-      const [player] = players.splice(fromIndex, 1);
-      if (player === undefined) return state;
-      players.splice(toIndex, 0, player);
-      return { ...state, players };
-    }
-    case "setSetup":
-      return { ...state, setup: action.setup };
-    case "setNoKillSinking":
-      return { ...state, noKillSinking: action.noKillSinking };
-    case "setUniqueCharacters":
-      return { ...state, uniqueCharacters: action.uniqueCharacters };
-    case "setScript": {
-      const script = scriptWithProtectedRoles(action.script, state);
-      return { ...state, script };
-    }
-    case "setConstraints":
-      return withProtectedScript({ ...state, constraints: action.constraints });
-    case "setTimeline":
-      return { ...state, timeline: normalizeTimeline(action.timeline, state.players) };
-    case "addClaim":
-      return withProtectedScript({
-        ...state,
-        claims: [...state.claims, normalizeClaim(action.claim)],
-        timeline: ensureSlayerShotEvent(state.timeline, action.claim, state.players),
-      });
-    case "updateClaim": {
-      const claims = state.claims.map((c, i) => (i === action.index ? normalizeClaim(action.claim) : c));
-      return withProtectedScript({
-        ...state,
-        claims,
-        timeline: syncSlayerShotEvent(state.timeline, state.claims[action.index], action.claim, state.players),
-      });
-    }
-    case "removeClaim": {
-      return {
-        ...state,
-        claims: state.claims.filter((_, i) => i !== action.index),
-        timeline: removeSlayerShotEvent(state.timeline, state.claims[action.index], state.players),
-      };
-    }
-  }
+export function docReducer<T extends keyof DocActions>(state: PuzzleDoc, action: PuzzleDocAction<T>): PuzzleDoc {
+  return HANDLERS[action.type](state, action);
 }
 
 export function reducer(state: PuzzleState, action: PuzzleAction): PuzzleState {
-  if (action.type === "solve") {
-    if (action.doc !== state.doc) return state;
-    if (action.status === "started") {
-      return state.solver.phase === "waiting" ? { ...state, solver: { phase: "running" } } : state;
-    }
-    if (state.solver.phase !== "running") return state;
-    const solver: SolverState =
-      action.status === "succeeded"
-        ? { phase: "done", worlds: action.worlds, summary: action.summary }
-        : { phase: "failed", message: action.message };
-    return { ...state, solver };
+  if (action.type !== "solve") {
+    const doc = docReducer(state.doc, action);
+    return doc === state.doc ? state : puzzleState(doc);
   }
-
-  const doc = docReducer(state.doc, action);
-  return doc === state.doc ? state : puzzleState(doc);
+  if (action.doc !== state.doc) return state;
+  if (action.status === "started") {
+    return state.solver.phase === "waiting" ? { ...state, solver: { phase: "running" } } : state;
+  }
+  if (state.solver.phase !== "running") return state;
+  const solver: SolverState =
+    action.status === "succeeded"
+      ? { phase: "done", worlds: action.worlds, summary: action.summary }
+      : { phase: "failed", message: action.message };
+  return { ...state, solver };
 }

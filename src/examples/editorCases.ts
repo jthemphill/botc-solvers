@@ -301,6 +301,7 @@ export const CLAIM_EDITOR_CASES: readonly {
       {
         type: "Soldier",
         name: "Ada",
+        timing: "night_1",
         roleTiming: "night_2",
         alignment: "good",
         possibleActualRoles: ["Drunk", "Soldier"],

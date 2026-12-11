@@ -1,11 +1,12 @@
+import { fixPoisoned } from "../model/health";
 import { beforeAll, expect, test } from "bun:test";
 import { buildFromDoc } from "./buildFromDoc";
-import { KissatBackend } from "../model/sat";
+import { loadKissat, type SatBackend } from "../model/sat";
 import { validatePuzzleDoc } from "../schema/validate";
 
-let backend: KissatBackend;
+let backend: SatBackend;
 beforeAll(async () => {
-  backend = await KissatBackend.create();
+  backend = await loadKissat();
 });
 
 // The chosen player learns the source of the Nightwatchman ability.
@@ -52,7 +53,7 @@ test("a Philosopher can send a Nightwatchman signal affected by Vortox", async (
 test("poison on the source prevents a signal, but poison on the recipient does not", async () => {
   for (const player of ["A", "B"]) {
     const game = build(scenario());
-    game.fixPoisoned(player, true, "night_1");
+    fixPoisoned(game, player, true, "night_1");
     expect(await game.solveAll()).toHaveLength(player === "A" ? 0 : 1);
   }
 });
@@ -113,7 +114,7 @@ test("a Nightwatchman cannot send a signal after dying on the previous day", asy
 test("poison on the Vortox restores correct Nightwatchman information", async () => {
   for (const shown of ["A", "C"]) {
     const game = build(scenario("Vortox", shown));
-    game.fixPoisoned("D", true, "night_1");
+    fixPoisoned(game, "D", true, "night_1");
     expect(await game.solveAll()).toHaveLength(shown === "A" ? 1 : 0);
   }
 });
@@ -148,7 +149,7 @@ test("renaming, duplicate reports, and redundant facts preserve Nightwatchman re
       claims: [...doc.claims, ...doc.claims],
       constraints: [...doc.constraints, ...doc.constraints],
     };
-    const renamed = JSON.parse(JSON.stringify(duplicated).replace(/\b([A-D])\b/g, "Player$1"));
+    const renamed = JSON.parse(JSON.stringify(duplicated).replace(/\b([A-D])\b/g, "Player$1")) as typeof doc;
     expect(await build(renamed).solveAll()).toHaveLength(shown === "C" ? 1 : 0);
   }
 });

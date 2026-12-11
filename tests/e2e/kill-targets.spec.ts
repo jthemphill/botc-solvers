@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { showSection, showSolutions, enterPuzzle, exportPuzzleDoc } from "./editor-helpers";
 
 test("edits, solves, exports, and imports the no kill sinking assumption", async ({ page }) => {
-  const roles = { Ada: "Imp", Ben: "Chef", Cara: "Empath", Drew: "Steward", Eve: "Noble" };
+  const roles = { Ada: "Imp", Ben: "Chef", Cara: "Empath", Drew: "Steward", Eve: "Noble" } as const;
   await enterPuzzle(page, {
     title: "A missing night death",
     players: Object.keys(roles),

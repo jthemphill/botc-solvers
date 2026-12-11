@@ -63,7 +63,7 @@ test("recreates the reference puzzle with inline reports and one hidden-role pic
   const actual = await exportDoc(page);
   expect(actual.title).toBe(reference.title);
   expect(actual.players).toEqual(reference.players);
-  expect([...actual.script].sort()).toEqual([...reference.script].sort());
+  expect(actual.script.toSorted()).toEqual(reference.script.toSorted());
   expect(actual.timeline).toEqual(reference.timeline);
   expect(actual.claims).toHaveLength(reference.claims.length);
   for (const [index, claim] of reference.claims.entries()) {

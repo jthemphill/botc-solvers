@@ -1,11 +1,12 @@
+import { poisoned } from "../model/health";
 import { beforeAll, expect, test } from "bun:test";
 import { buildFromDoc } from "./buildFromDoc";
-import { KissatBackend } from "../model/sat";
+import { loadKissat, type SatBackend } from "../model/sat";
 import { validatePuzzleDoc } from "../schema/validate";
 
-let backend: KissatBackend;
+let backend: SatBackend;
 beforeAll(async () => {
-  backend = await KissatBackend.create();
+  backend = await loadKissat();
 });
 
 // One Poisoner choice lasts through the night and the following day.
@@ -54,9 +55,9 @@ test("poison persists through the day and a new target can be chosen next night"
   const doc = scenario("C.role == Poisoner");
   doc.claims[0]!.info!.push({ timing: "day_3", expression: "C.role == Poisoner" });
   const game = buildFromDoc(validatePuzzleDoc(doc), backend);
-  game.addTruth(game.poisoned("B", "day_2"));
-  game.addTruth(game.poisoned("A", "night_3"));
-  game.addTruth(game.poisoned("A", "day_3"));
+  game.addTruth(poisoned(game, "B", "day_2"));
+  game.addTruth(poisoned(game, "A", "night_3"));
+  game.addTruth(poisoned(game, "A", "day_3"));
   expect(await game.solveAll()).toHaveLength(1);
 });
 
@@ -66,6 +67,6 @@ test("poison ends after an Imp starpass to the Poisoner", async () => {
   doc.claims[1] = { type: "Ravenkeeper", name: "B", possibleActualRoles: ["Ravenkeeper"] };
   const game = buildFromDoc(validatePuzzleDoc(doc), backend);
   game.addTruth(game.characterAt("C", "Imp", "day_2"));
-  game.addTruth(game.poisoned("A", "day_2"));
+  game.addTruth(poisoned(game, "A", "day_2"));
   expect(await game.solveAll()).toHaveLength(0);
 });

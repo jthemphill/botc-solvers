@@ -176,24 +176,6 @@ summary {
   text-transform: uppercase;
   letter-spacing: 1.65px;
 }
-.ornament {
-  display: inline-flex;
-  align-items: center;
-  color: var(--plum);
-}
-.ornament::before {
-  content: "";
-  width: 9px;
-  height: 9px;
-  background: currentColor;
-  clip-path: polygon(50% 0%, 64% 35%, 100% 50%, 64% 65%, 50% 100%, 36% 65%, 0 50%, 36% 35%);
-}
-.ornament::after {
-  content: "";
-  height: 1px;
-  width: 24px;
-  background: currentColor;
-}
 .paper-card {
   background: var(--paper);
   border: 1px solid var(--paper-line);

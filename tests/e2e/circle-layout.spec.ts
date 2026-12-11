@@ -18,7 +18,7 @@ test("small, long-report, and dense puzzles keep circular reports separate at fu
     const overlaps = await page.getByLabel("Player claim summaries").evaluate((chart) => {
       const boxes = [...chart.querySelectorAll("[data-side] button, .seat-button, .seat-caption")].map((element) => ({
         rect: element.getBoundingClientRect(),
-        text: element.textContent?.trim(),
+        text: element.textContent.trim(),
       }));
       const timeline = document.querySelector('[aria-label="Puzzle timeline"]');
       if (timeline) boxes.push({ rect: timeline.getBoundingClientRect(), text: "Timeline" });

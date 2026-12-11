@@ -42,14 +42,12 @@ Validation: 407 unit tests pass, including all published puzzle role-assignment 
 ## Reproduce
 
 ```sh
-bun run benchmark --runs 7 --output /tmp/botc-before.json
-# Apply the engine changes, then compare:
-bun run benchmark --runs 7 --compare /tmp/botc-before.json --output /tmp/botc-after.json
+bun run benchmark --runs 7
 # Inspect one puzzle:
 bun run benchmark --filter puzzle-82 --runs 7
 ```
 
-The JSON reports retain all raw samples, per-puzzle medians, assignment hashes, environment details, and formula sizes. Comparison fails if a puzzle is missing or its assignments or completion status differ. The synthetic benchmark remains available as `bun scripts/benchmark-engine.ts`.
+The benchmark prints JSON with the number of worlds and the median build, solve, and total time of each puzzle. The measurements below used an earlier benchmark script. That script also wrote raw samples, assignment hashes, and formula sizes, and it compared two reports. The solution fixtures in the unit tests now check the assignments.
 
 ## Per-puzzle results
 
@@ -177,3 +175,18 @@ Changes:
 6. `finalize()` no longer calls `Object.freeze` on the snapshot and on each clause. The snapshot type is read-only, and the model rejects writes after finalization.
 
 Repeated runs of one engine differed by approximately 10% in total time on this machine. The counts are exact.
+
+## Update — 2026-12-09
+
+The engine, the DSL, and the builders were rewritten for size. The catalog has 100 entries with 154 initial role assignments before and after.
+
+- Machine: cloud container, Linux x64, Bun 1.4.4. Three measured passes for each engine.
+- Baseline engine: commit `5ece1cd`, measured with its own benchmark script.
+
+| Metric                  | Before | After |
+| ----------------------- | -----: | ----: |
+| Build and finalize (ms) |  2,241 | 1,386 |
+| Enumeration (ms)        |    741 |   773 |
+| Total (ms)              |  3,005 | 2,618 |
+
+Timing noise on this machine is approximately 10%.

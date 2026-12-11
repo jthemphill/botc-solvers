@@ -3,35 +3,36 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildFromDoc } from "../builders/buildFromDoc";
-import type { Timing, World } from "../model/model";
-import { KissatBackend, type SatBackend } from "../model/sat";
+import type { World } from "../model/game";
+import type { Timing } from "../model/timing";
+import { loadKissat, type SatBackend } from "../model/sat";
 import { validatePuzzleDoc } from "../schema/validate";
-import { PUZZLE_EXAMPLES } from "./puzzleCatalog";
+import { PUZZLE_EXAMPLES } from "../../tests/puzzleFiles";
 
 const SOLUTION_FILE_SUFFIX = ".solutions.json";
 const EXAMPLES_DIR = fileURLToPath(new URL(".", import.meta.url));
 
-interface SerializedWorld {
+type SerializedWorld = {
   readonly roles: Readonly<Record<string, string>>;
   readonly poisoned?: Readonly<Record<Timing, readonly string[]>>;
   readonly drunk?: readonly string[];
   readonly drunkByTiming?: Readonly<Record<Timing, readonly string[]>>;
-}
+};
 
-interface PuzzleSolutionsFile {
+type PuzzleSolutionsFile = {
   readonly solutions: readonly SerializedWorld[];
-}
+};
 
-interface PuzzleSolutions extends PuzzleSolutionsFile {
+type PuzzleSolutions = {
   readonly id: string;
   readonly fileName: string;
-}
+} & PuzzleSolutionsFile;
 
-interface PuzzleSolutionCase {
+type PuzzleSolutionCase = {
   readonly id: string;
   readonly data: unknown;
   readonly solutions: readonly SerializedWorld[];
-}
+};
 
 const SOLUTION_TIMEOUT_MS = 120_000;
 
@@ -49,7 +50,7 @@ describe("JSON puzzle solutions", () => {
   let backend: SatBackend;
 
   beforeAll(async () => {
-    backend = await KissatBackend.create();
+    backend = await loadKissat();
   });
 
   test("every catalog JSON puzzle has solution coverage", () => {
@@ -100,13 +101,13 @@ describe("JSON puzzle solutions", () => {
 });
 
 function serializeWorlds(worlds: readonly World[], players: readonly string[]): readonly SerializedWorld[] {
-  return worlds.map((world) => serializeWorld(world, players)).sort(compareSerializedWorlds);
+  return worlds.map((world) => serializeWorld(world, players)).toSorted(compareSerializedWorlds);
 }
 
 function serializeWorld(world: World, players: readonly string[]): SerializedWorld {
   const poisoned = serializeTimedPlayers(world.poisonedByTiming);
   const drunkByTiming = serializeTimedPlayers(world.drunkByTiming);
-  const drunk = players.filter((player) => world.drunk.has(player)).sort(compareStrings);
+  const drunk = players.filter((player) => world.drunk.has(player)).toSorted(compareStrings);
 
   return {
     roles: sortRecord(Object.fromEntries(players.map((player) => [player, world.actualRole(player)]))),
@@ -122,15 +123,15 @@ function serializeTimedPlayers(
   return Object.fromEntries(
     [...playersByTiming.entries()]
       .filter(([, matchingPlayers]) => matchingPlayers.size > 0)
-      .sort(([left], [right]) => compareTimings(left as Timing, right as Timing))
-      .map(([timing, matchingPlayers]) => [timing, [...matchingPlayers].sort(compareStrings)]),
+      .toSorted(([left], [right]) => compareTimings(left as Timing, right as Timing))
+      .map(([timing, matchingPlayers]) => [timing, [...matchingPlayers].toSorted(compareStrings)]),
   ) as Record<Timing, readonly string[]>;
 }
 
 function loadPuzzleSolutions(): readonly PuzzleSolutions[] {
   return readdirSync(EXAMPLES_DIR)
     .filter((fileName) => fileName.endsWith(SOLUTION_FILE_SUFFIX))
-    .sort((left, right) => left.localeCompare(right))
+    .toSorted((left, right) => left.localeCompare(right))
     .map((fileName) => {
       const id = fileName.slice(0, -SOLUTION_FILE_SUFFIX.length);
       const rawText = readFileSync(join(EXAMPLES_DIR, fileName), "utf8");
@@ -208,20 +209,20 @@ function parseOptionalStringArray(
 }
 
 function canonicalPuzzleSolutionsFile(file: PuzzleSolutionsFile): PuzzleSolutionsFile {
-  return { solutions: [...file.solutions].map(canonicalWorld).sort(compareSerializedWorlds) };
+  return { solutions: [...file.solutions].map(canonicalWorld).toSorted(compareSerializedWorlds) };
 }
 
 function canonicalWorld(world: SerializedWorld): SerializedWorld {
   return {
     roles: sortRecord(world.roles),
     ...(world.poisoned !== undefined ? { poisoned: sortTimedPlayers(world.poisoned) } : {}),
-    ...(world.drunk !== undefined ? { drunk: [...world.drunk].sort(compareStrings) } : {}),
+    ...(world.drunk !== undefined ? { drunk: world.drunk.toSorted(compareStrings) } : {}),
     ...(world.drunkByTiming !== undefined ? { drunkByTiming: sortTimedPlayers(world.drunkByTiming) } : {}),
   };
 }
 
 function sortRecord<T>(record: Readonly<Record<string, T>>): Record<string, T> {
-  return Object.fromEntries(Object.entries(record).sort(([left], [right]) => left.localeCompare(right))) as Record<
+  return Object.fromEntries(Object.entries(record).toSorted(([left], [right]) => left.localeCompare(right))) as Record<
     string,
     T
   >;
@@ -230,8 +231,8 @@ function sortRecord<T>(record: Readonly<Record<string, T>>): Record<string, T> {
 function sortTimedPlayers(record: Readonly<Record<Timing, readonly string[]>>): Record<Timing, readonly string[]> {
   return Object.fromEntries(
     Object.entries(record)
-      .sort(([left], [right]) => compareTimings(left as Timing, right as Timing))
-      .map(([timing, players]) => [timing, [...players].sort(compareStrings)]),
+      .toSorted(([left], [right]) => compareTimings(left as Timing, right as Timing))
+      .map(([timing, players]) => [timing, players.toSorted(compareStrings)]),
   ) as Record<Timing, readonly string[]>;
 }
 
@@ -271,7 +272,7 @@ function expectStringArray(input: unknown, path: string): readonly string[] {
   for (const [index, entry] of input.entries()) {
     if (typeof entry !== "string") throw new Error(`Expected string at ${path}[${index}]`);
   }
-  return input;
+  return input as readonly string[];
 }
 
 function expectTiming(input: unknown, path: string): Timing {

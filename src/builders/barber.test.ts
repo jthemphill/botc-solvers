@@ -1,11 +1,12 @@
+import { fixPoisoned, noDashiiPoisonedAt } from "../model/health";
 import { beforeAll, expect, test } from "bun:test";
 import { buildFromDoc } from "./buildFromDoc";
-import { KissatBackend } from "../model/sat";
+import { loadKissat, type SatBackend } from "../model/sat";
 import { validatePuzzleDoc } from "../schema/validate";
 
-let backend: KissatBackend;
+let backend: SatBackend;
 beforeAll(async () => {
-  backend = await KissatBackend.create();
+  backend = await loadKissat();
 });
 
 // The Demon may swap two characters after a healthy Barber dies.
@@ -43,7 +44,7 @@ test("a Barber swap is optional and preserves both characters and alignment", as
 test("a Barber swap cannot occur without a death or after a poisoned Barber dies", async () => {
   for (const died of [false, true]) {
     const game = build(scenario(died ? undefined : [{ type: "nightDeath", timing: "night_2", players: [] }]));
-    if (died) game.fixPoisoned("B", true, "night_2");
+    if (died) fixPoisoned(game, "B", true, "night_2");
     game.addTruth(game.characterAt("D", "No Dashii", "night_2"));
     expect(await game.solveAll()).toHaveLength(0);
   }
@@ -71,10 +72,10 @@ test("one Barber death cannot swap two pairs or repeat on a later night", async 
 test("a Barber swap moves No Dashii poison before later information", async () => {
   const game = build();
   game.addTruth(game.characterAt("D", "No Dashii", "night_2"));
-  game.addTruth(game.noDashiiPoisonedAt("A", "night_1"));
-  game.addFalse(game.noDashiiPoisonedAt("F", "night_1"));
-  game.addTruth(game.noDashiiPoisonedAt("A", "night_2"));
-  game.addTruth(game.noDashiiPoisonedAt("E", "night_2"));
+  game.addTruth(noDashiiPoisonedAt(game, "A", "night_1"));
+  game.addFalse(noDashiiPoisonedAt(game, "F", "night_1"));
+  game.addTruth(noDashiiPoisonedAt(game, "A", "night_2"));
+  game.addTruth(noDashiiPoisonedAt(game, "E", "night_2"));
   expect(await game.solveAll()).toHaveLength(1);
 });
 
@@ -82,8 +83,8 @@ test("No Dashii poison follows Townsfolk characters moved by the Barber", async 
   const game = build();
   game.addTruth(game.characterAt("A", "Barber", "night_2"));
   game.addTruth(game.characterAt("B", "Artist", "night_2"));
-  game.addFalse(game.noDashiiPoisonedAt("A", "night_2"));
-  game.addTruth(game.noDashiiPoisonedAt("B", "night_2"));
+  game.addFalse(noDashiiPoisonedAt(game, "A", "night_2"));
+  game.addTruth(noDashiiPoisonedAt(game, "B", "night_2"));
   expect(await game.solveAll()).toHaveLength(1);
 });
 
@@ -134,8 +135,8 @@ test("a daytime Barber death uses health at death and permits the next night's s
         { type: "nightDeath", timing: "night_2", players: [] },
       ]),
     );
-    game.fixPoisoned("B", poisoned, "day_1");
-    game.fixPoisoned("B", false, "night_2");
+    fixPoisoned(game, "B", poisoned, "day_1");
+    fixPoisoned(game, "B", false, "night_2");
     game.addTruth(game.characterAt("D", "No Dashii", "night_2"));
     expect(await game.solveAll()).toHaveLength(poisoned ? 0 : 1);
   }
@@ -153,11 +154,11 @@ test("Barber swaps preserve alignment when good and evil players exchange charac
 test("renaming players and duplicating a death report preserve a Barber swap", async () => {
   const doc = scenario();
   doc.timeline.push(...doc.timeline);
-  const renamed = JSON.parse(JSON.stringify(doc).replace(/"([A-F])"/g, '"Player $1"'));
+  const renamed = JSON.parse(JSON.stringify(doc).replace(/"([A-F])"/g, '"Player $1"')) as typeof doc;
   const game = build(renamed);
   game.addTruth(game.characterAt("Player C", "Witch", "night_2"));
   game.addTruth(game.characterAt("Player D", "No Dashii", "night_2"));
   const worlds = await game.solveAll();
   expect(worlds).toHaveLength(1);
-  expect(worlds[0]!.trace!.transitions.filter((change) => change.rule === "Barber")).toHaveLength(2);
+  expect(worlds[0]!.trace.transitions.filter((change) => change.rule === "Barber")).toHaveLength(2);
 });

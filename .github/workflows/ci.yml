@@ -38,6 +38,12 @@ jobs:
       - name: Type check
         run: bun run typecheck
 
+      - name: Lint
+        run: bun run lint
+
+      - name: Find unused code
+        run: bun run knip
+
       - name: Run unit tests
         run: bun run test:unit
 

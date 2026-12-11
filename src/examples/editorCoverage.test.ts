@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { BARE_CLAIM_TYPES, type Claim, type PuzzleDoc } from "../schema/puzzleDoc";
 import { validatePuzzleDoc } from "../schema/validate";
 import { CLAIM_EDITOR_CASES } from "./editorCases";
-import { PUZZLE_EXAMPLES } from "./puzzleCatalog";
+import { PUZZLE_EXAMPLES } from "../../tests/puzzleFiles";
 
 // The browser suite enters each claim of CLAIM_EDITOR_CASES in the editor and compares the export.
 // This test makes sure that each catalog puzzle uses only the claim shapes of those cases.
