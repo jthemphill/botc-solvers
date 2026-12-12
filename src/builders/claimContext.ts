@@ -4,79 +4,30 @@ import type { Bool, Game } from "../model/game";
 import { soberAndHealthy } from "../model/health";
 import { addInfoClaim, type InfoClaim } from "../model/info";
 import { day, night, phaseOf, type Timing } from "../model/timing";
-import type { Claim } from "../schema/puzzleDoc";
-import type { TimelineFacts } from "./timeline";
+import { claimRoleName, type Claim, type ClaimOf } from "../schema/puzzleDoc";
+import type { BuildDoc } from "./doc";
+import type { NightDeaths } from "./nightDeaths";
 
-/** One set of players that can be dead when a character gets its information. */
-export type LifeOption = { readonly dead: ReadonlySet<string>; readonly activeIf: Bool };
-
-export type ClaimContext = {
-  readonly facts: TimelineFacts;
-  /** Returns each set of dead players that is possible at this time. Exactly one option is active. */
-  readonly lifeOptions: (timing: Timing) => readonly LifeOption[];
-  /** The claim gives reports only. It is not a claim of a starting character. */
-  readonly infoOnly: boolean;
-  /** The claimant can be a Mutant that claims a Townsfolk character. */
-  readonly mutantBluff: boolean;
-  /** A report adds no constraint. The Storyteller of an Atheist game can give any information. */
-  readonly ignoreReports: boolean;
+export type ClaimContext = BuildDoc & { readonly deaths: NightDeaths };
+export type Rules = {
+  readonly [T in Claim["type"]]?: (game: Game, claim: ClaimOf<T>, ctx: ClaimContext) => void;
 };
 
-export type ClaimType = Claim["type"];
-export type ClaimOf<T extends ClaimType> = Extract<Claim, { readonly type: T }>;
-type Rule<T extends ClaimType> = (game: Game, claim: ClaimOf<T>, ctx: ClaimContext) => void;
-/** One optional rule for each claim type. */
-export type Rules = { readonly [T in ClaimType]?: Rule<T> };
-/** A report of the claimant about the claimed character. */
-export type Report = Omit<InfoClaim, "player" | "role">;
-
-/** These characters get their information on the first night. */
-const FIRST_NIGHT_REPORTS: ReadonlySet<CharacterName> = new Set([
-  "Balloonist",
-  "Chef",
-  "Clockmaker",
-  "Godfather",
-  "Grandmother",
-  "Investigator",
-  "Knight",
-  "Librarian",
-  "Noble",
-  "Shugenja",
-  "Steward",
-  "Washerwoman",
-]);
-
-/** These characters get one report each night. The report number gives the night. */
-const NIGHTLY_REPORTS: ReadonlySet<CharacterName> = new Set([
-  "Chambermaid",
-  "Dreamer",
-  "Empath",
-  "Fortune Teller",
-  "Legionary",
-  "Mathematician",
-  "Snake Charmer",
-  "Solar Prodigy",
-  "Village Idiot",
-]);
-
 /** Returns the character of a claim. A Prodigy claim uses the Solar Prodigy for its custom reports. */
-export function claimRole(type: ClaimType): CharacterName {
-  if (type === "FortuneTeller") return "Fortune Teller";
-  if (type === "VillageIdiot") return "Village Idiot";
-  return type === "Prodigy" ? "Solar Prodigy" : type;
+export function claimRole(type: Claim["type"]): CharacterName {
+  return claimRoleName(type) ?? "Solar Prodigy";
 }
 
-function defaultTiming(role: CharacterName, index: number): Timing | undefined {
-  if (role === "Juggler") return night(2);
-  if (FIRST_NIGHT_REPORTS.has(role)) return night(1);
-  return NIGHTLY_REPORTS.has(role) ? night(index + 1) : undefined;
+/** Nightly reports start on the first night. A time on the entry overrides the claim. */
+export function reportNight(claim: Claim, round = 1, explicit?: Timing): Timing {
+  return explicit ?? claim.timing ?? night(round);
 }
 
-/** Returns the time of report number `index`. The order is: the entry, the claim, the default of the character. */
-export function timingOf(claim: Claim, index = 0, explicit?: Timing): Timing {
-  const role = claimRole(claim.type);
-  const timing = explicit ?? claim.timing ?? defaultTiming(role, index);
-  if (timing === undefined) throw new Error(`${claim.name}'s ${role} info claim needs an explicit night or day.`);
+/** A report that has no default time needs a time on the entry or the claim. */
+export function timingOf(claim: Claim, explicit?: Timing): Timing {
+  const timing = explicit ?? claim.timing;
+  if (timing === undefined)
+    throw new Error(`${claim.name}'s ${claimRole(claim.type)} info claim needs an explicit night or day.`);
   return timing;
 }
 
@@ -92,8 +43,8 @@ export function working(game: Game, claim: Claim, timing: Timing, healthTiming =
   ]);
 }
 
-export function report(game: Game, claim: Claim, ctx: ClaimContext, info: Report): void {
-  if (!ctx.ignoreReports) addInfoClaim(game, { ...info, player: claim.name, role: claimRole(claim.type) });
+export function report(game: Game, claim: Claim, ctx: ClaimContext, info: Omit<InfoClaim, "player" | "role">): void {
+  if (ctx.setup !== "atheist") addInfoClaim(game, { ...info, player: claim.name, role: claimRole(claim.type) });
 }
 
 /** The claimant uses the ability one time. */

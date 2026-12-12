@@ -184,3 +184,26 @@ test("middle cardinalities have polynomial size", () => {
   direct.addExactly(direct.inputs(20), 10);
   expect(direct.size().clauses).toBeLessThan(1500);
 });
+
+test("exact counts fold constant inputs and count each occurrence", async () => {
+  const formula = new TestFormula();
+  const yes = formula.constantBool(true);
+  const a = formula.newBool();
+  const guard = formula.newBool();
+  formula.addExactly([yes, a, yes, yes.not()], 3, guard);
+  const problem = formula.problem();
+  expect(problem.variableCount).toBe(guard.id);
+  expect(await truthTable(problem, [a, guard])).toEqual([true, true, false, true]);
+});
+
+test("dual gates share a variable across permutations, duplicates and constants", () => {
+  const formula = new TestFormula();
+  const a = formula.newBool(),
+    b = formula.newBool();
+  const either = formula.anyOf([a, b, a, formula.constantBool(false)]);
+  const neither = formula.allOf([b.not(), a.not(), formula.constantBool(true)]);
+  expect(neither).toEqual(either.not());
+  expect(formula.anyOf([a, a.not()])).toEqual(formula.constantBool(true));
+  expect(formula.allOf([])).toEqual(formula.constantBool(true));
+  expect(formula.size()).toEqual({ variables: 3, clauses: 3 });
+});

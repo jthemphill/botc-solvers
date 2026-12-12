@@ -2,17 +2,11 @@ import { hasAbilityAt, preventWakeAt } from "../model/abilities";
 import { constrainSelection } from "../model/actions";
 import { addPersistentDrunking, addRoleDrunking, puzzlemasterDrunk } from "../model/effects";
 import type { Bool, Game } from "../model/game";
-import {
-  addDrunkSource,
-  isDroisonedAt,
-  noDashiiPoisonedAt,
-  soberAndHealthy,
-  soberAndHealthyBeforeOwn,
-} from "../model/health";
+import { addDrunkSource, soberAndHealthy, soberAndHealthyBeforeOwn } from "../model/health";
 import { addInfoClaim } from "../model/info";
 import { registerDifferently, registersAsCharacterType } from "../model/registration";
 import { healthTimingForDayAbility, night, type Timing } from "../model/timing";
-import { agrees, nightAndDay, timingOf, recordAbilityUse, working, type Rules } from "./claimContext";
+import { agrees, reportNight, nightAndDay, timingOf, recordAbilityUse, working, type Rules } from "./claimContext";
 
 /** The Sailor chooses one of the candidates. The chosen player is drunk at each of the affected times. */
 function sailorDrunking(game: Game, sailor: string, timing: Timing, candidates: readonly string[]): void {
@@ -59,8 +53,8 @@ export const ACTION_RULES: Rules = {
       game.addImplication(working(game, claim, timingOf(claim)), game.isGood(claim.chosen));
   },
   Puzzlemaster(game, claim) {
-    for (const [index, guess] of (claim.guesses ?? []).entries()) {
-      const timing = timingOf(claim, index, guess.timing);
+    for (const guess of claim.guesses ?? []) {
+      const timing = timingOf(claim, guess.timing);
       const active = working(game, claim, timing, healthTimingForDayAbility(timing));
       const correct = puzzlemasterDrunk(game, guess.player);
       const demon = game.hasCharacterType(guess.learnedDemon, "demon");
@@ -91,32 +85,29 @@ export const ACTION_RULES: Rules = {
   },
   Prodigy(game, claim) {
     for (const [index, check] of claim.checks.entries()) {
-      const timing = timingOf(claim, index, check.timing);
+      const timing = reportNight(claim, index + 1, check.timing);
       const different = (): Bool => registerDifferently(game, check.chosen, check.learned, night(1));
       addInfoClaim(game, { player: claim.name, role: "Solar Prodigy", timing, learned: different().not() });
       addInfoClaim(game, { player: claim.name, role: "Lunar Prodigy", timing, learned: different() });
     }
   },
   Acrobat(game, claim) {
-    for (const [index, choice] of (claim.choices ?? []).entries()) {
-      const timing = timingOf(claim, index, choice.timing);
+    for (const choice of claim.choices ?? []) {
+      const timing = timingOf(claim, choice.timing);
       const active = working(game, claim, timing);
-      const droisoned = game.anyOf([
-        isDroisonedAt(game, choice.player, timing),
-        noDashiiPoisonedAt(game, choice.player, timing),
-      ]);
+      const droisoned = soberAndHealthy(game, choice.player, timing).not();
       if (choice.died) game.addTruth(active);
       game.addImplication(active, agrees(droisoned, choice.died));
     }
   },
   Sailor(game, claim) {
-    for (const [index, choice] of (claim.choices ?? []).entries())
-      sailorDrunking(game, claim.name, timingOf(claim, index, choice.timing), [claim.name, choice.player]);
+    for (const choice of claim.choices ?? [])
+      sailorDrunking(game, claim.name, timingOf(claim, choice.timing), [claim.name, choice.player]);
   },
   Innkeeper(game, claim) {
-    for (const [index, { players, timing: explicit }] of (claim.choices ?? []).entries()) {
+    for (const { players, timing: explicit } of claim.choices ?? []) {
       if (players.length !== 2 || new Set(players).size !== 2 || players.includes(claim.name)) continue;
-      const timing = timingOf(claim, index, explicit);
+      const timing = timingOf(claim, explicit);
       addPersistentDrunking(game, nightAndDay(timing), {
         activeIf: working(game, claim, timing),
         excludedPlayers: game.players.filter((player) => !players.includes(player)),
@@ -124,8 +115,8 @@ export const ACTION_RULES: Rules = {
     }
   },
   Exorcist(game, claim) {
-    for (const [index, choice] of (claim.choices ?? []).entries()) {
-      const timing = timingOf(claim, index, choice.timing);
+    for (const choice of claim.choices ?? []) {
+      const timing = timingOf(claim, choice.timing);
       preventWakeAt(game, choice.player, timing, working(game, claim, timing));
     }
   },

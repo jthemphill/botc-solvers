@@ -14,57 +14,35 @@ type CallNode = Extract<AstNode, { readonly kind: "call" }>;
 /** The game and the time of the statement. Without a time, a character lookup is for the start. */
 type Scope = { readonly game: Game; readonly timing?: Timing };
 
-/** Reads the arguments of one call. A reader throws an error when the argument has a different type. */
-class Args {
-  constructor(
-    private readonly node: CallNode,
-    private readonly usage: string,
-    private readonly evaluate: (node: AstNode) => Value,
-  ) {}
-
-  get count(): number {
-    return this.node.args.length;
+/** Report a type error at the argument that caused it. */
+function argumentsOf(call: CallNode, evaluate: (node: AstNode) => Value) {
+  function arg(index: number) {
+    const node = call.args[index];
+    if (!node) throw new DslError(`Missing argument ${index + 1} for ${call.name}`, call.span);
+    return node;
   }
-
-  number(index: number, position = ""): number {
-    const value = this.evaluate(this.arg(index));
-    return value.kind === "number" ? value.value : this.fail(index, `expects a number${position}`);
+  function fail(index: number, expected: string): never {
+    throw new DslError(`${call.name} argument ${index + 1} expected ${expected}`, arg(index).span);
   }
-
-  player(index: number, position = ""): string {
-    const atom = atomOf(this.evaluate(this.arg(index)));
-    return atom?.kind === "player" ? atom.id : this.fail(index, `expected a player${position}`);
-  }
-
-  role(index: number, position = ""): CharacterName {
-    const atom = atomOf(this.evaluate(this.arg(index)));
-    return atom?.kind === "role" ? atom.id : this.fail(index, `expected a role${position}`);
-  }
-
-  timing(index: number): Timing {
-    const node = this.arg(index);
-    if (node.kind === "path" && isTiming(node.root)) return node.root;
-    throw new DslError(`Expected timing identifier`, node.span);
-  }
-
-  private arg(index: number): AstNode {
-    const arg = this.node.args[index];
-    if (arg === undefined) throw new DslError(this.usage, this.node.span);
-    return arg;
-  }
-
-  private fail(index: number, expected: string): never {
-    throw new DslError(`${this.node.name} ${expected}`, this.arg(index).span);
-  }
+  return {
+    number: (index: number) => {
+      const value = evaluate(arg(index));
+      return value.kind === "number" ? value.value : fail(index, "a number");
+    },
+    player: (index: number) => {
+      const atom = atomOf(evaluate(arg(index)));
+      return atom?.kind === "player" ? atom.id : fail(index, "a player");
+    },
+    role: (index: number) => {
+      const atom = atomOf(evaluate(arg(index)));
+      return atom?.kind === "role" ? atom.id : fail(index, "a role");
+    },
+    time: (index: number) => {
+      const node = arg(index);
+      return node.kind === "path" && isTiming(node.root) ? node.root : fail(index, "a timing identifier");
+    },
+  };
 }
-
-type Call = {
-  /** The parameter names for the usage message. */
-  readonly params: readonly string[];
-  /** Is true for a permitted number of arguments. The default is one argument for each parameter. */
-  readonly accepts?: (count: number) => boolean;
-  readonly run: (scope: Scope, args: Args) => Bool;
-};
 
 /** Is true when some adjacent players, `length` in number, are all Townsfolk. */
 function townsfolkChain({ game, timing }: Scope, length: number): Bool {
@@ -89,67 +67,48 @@ function rolesAtDistance({ game, timing }: Scope, distance: number, left: Charac
   );
 }
 
-const CALLS: ReadonlyMap<string, Call> = new Map(
-  Object.entries<Call>({
-    role_count: {
-      params: ["n", "player", "role", "..."],
-      accepts: (count) => count >= 3 && count % 2 === 1,
-      run: ({ game, timing }, args) => {
-        const count = args.number(0, " first");
-        const pairs: Bool[] = [];
-        for (let index = 1; index < args.count; index += 2)
-          pairs.push(game.characterAt(args.player(index), args.role(index + 1), timing));
-        return game.boolSumEquals(pairs, count);
-      },
-    },
-    role_distance: {
-      params: ["n", "role", "role"],
-      run: (scope, args) =>
-        rolesAtDistance(scope, args.number(0, " first"), args.role(1, " second"), args.role(2, " third")),
-    },
-    townsfolk_chain_length: {
-      params: ["n"],
-      run: (scope, args) => {
-        const length = args.number(0);
-        if (length < 1) throw new DslError(`Chain length must be a positive integer`, { start: 0, end: 0 });
-        return scope.game.allOf([townsfolkChain(scope, length), townsfolkChain(scope, length + 1).not()]);
-      },
-    },
-    malfunctions: {
-      params: ["timing", "n"],
-      run: ({ game }, args) => malfunctionCountAt(game, args.timing(0), args.number(1, " second")),
-    },
-    // A registration observation without a time is for the first night.
-    registers_as: {
-      params: ["player", "role"],
-      run: ({ game, timing }, args) => registersAsRole(game, args.player(0), args.role(1), timing ?? "night_1"),
-    },
-    role_at: {
-      params: ["player", "role", "timing"],
-      run: ({ game }, args) => game.characterAt(args.player(0, " first"), args.role(1, " second"), args.timing(2)),
-    },
-    fortune_teller_red_herring: {
-      params: ["fortuneTeller", "player"],
-      run: ({ game }, args) =>
-        fortuneTellerRedHerrings(game, args.player(0, " first")).get(args.player(1, " second")) ??
-        game.constantBool(false),
-    },
-    globally_drunk: { params: ["player"], run: ({ game }, args) => globalDrunk(game, args.player(0)) },
-    poisoned: {
-      params: ["player", "timing"],
-      run: ({ game }, args) => poisoned(game, args.player(0, " first"), args.timing(1)),
-    },
-    lleech_host: { params: ["player"], run: ({ game }, args) => lleechHost(game, args.player(0)) },
-    chef: { params: ["n"], run: ({ game, timing }, args) => chefCount(game, args.number(0), timing ?? "night_1") },
-  }),
-);
+type BuiltIn = readonly [parameters: readonly string[], run: () => Bool];
 
-/** Makes the formula of one call of a built-in function. `evaluate` gives the value of an argument. */
+/** Each built-in reads the values it needs. A timing is a name in the expression. */
 export function callBuiltIn(scope: Scope, node: CallNode, evaluate: (node: AstNode) => Value): Bool {
-  const call = CALLS.get(node.name);
-  if (call === undefined) throw new DslError(`Unknown function '${node.name}'`, node.nameSpan);
-  const usage = `${node.name}() takes (${call.params.join(", ")})`;
-  const accepts = call.accepts ?? ((count: number): boolean => count === call.params.length);
-  if (!accepts(node.args.length)) throw new DslError(usage, node.span);
-  return call.run(scope, new Args(node, usage, evaluate));
+  const { game, timing } = scope;
+  const { player, role, number, time } = argumentsOf(node, evaluate);
+  const count = node.args.length;
+  const calls: Readonly<Record<string, BuiltIn>> = {
+    role_count: [
+      ["n", "player", "role", "..."],
+      () => {
+        const wanted = number(0);
+        const matches: Bool[] = [];
+        for (let i = 1; i < count; i += 2) matches.push(game.characterAt(player(i), role(i + 1), timing));
+        return game.boolSumEquals(matches, wanted);
+      },
+    ],
+    role_distance: [["n", "role", "role"], () => rolesAtDistance(scope, number(0), role(1), role(2))],
+    townsfolk_chain_length: [
+      ["n"],
+      () => {
+        const length = number(0);
+        if (length < 1) throw new DslError("Chain length must be a positive integer", node.span);
+        return game.allOf([townsfolkChain(scope, length), townsfolkChain(scope, length + 1).not()]);
+      },
+    ],
+    malfunctions: [["timing", "n"], () => malfunctionCountAt(game, time(0), number(1))],
+    registers_as: [["player", "role"], () => registersAsRole(game, player(0), role(1), timing ?? "night_1")],
+    role_at: [["player", "role", "timing"], () => game.characterAt(player(0), role(1), time(2))],
+    fortune_teller_red_herring: [
+      ["fortuneTeller", "player"],
+      () => fortuneTellerRedHerrings(game, player(0)).get(player(1)) ?? game.constantBool(false),
+    ],
+    globally_drunk: [["player"], () => globalDrunk(game, player(0))],
+    poisoned: [["player", "timing"], () => poisoned(game, player(0), time(1))],
+    lleech_host: [["player"], () => lleechHost(game, player(0))],
+    chef: [["n"], () => chefCount(game, number(0), timing ?? "night_1")],
+  };
+  const call = calls[node.name];
+  if (!call || !Object.hasOwn(calls, node.name)) throw new DslError(`Unknown function '${node.name}'`, node.nameSpan);
+  const [params, run] = call;
+  const valid = node.name === "role_count" ? count >= 3 && count % 2 === 1 : count === params.length;
+  if (!valid) throw new DslError(`${node.name}() takes (${params.join(", ")})`, node.span);
+  return run();
 }

@@ -50,3 +50,12 @@ test.each([false, true])(
     expect(() => preventWakeAt(game, "A", night(3), own)).toThrow("finalized");
   },
 );
+
+test("status witnesses preserve player names that contain a separator", async () => {
+  const player = "A\0B";
+  const game = new Game([player], { script: ["Chef"], backend });
+  addDrunkSource(game, player, [night(2)], game.constantBool(true));
+  const [world] = await game.solveAll();
+  expect(world?.isDrunk(player, night(2))).toBe(true);
+  expect(world?.isDrunk("A", night(2))).toBe(false);
+});

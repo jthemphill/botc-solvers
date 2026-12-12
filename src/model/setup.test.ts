@@ -101,6 +101,22 @@ describe("standard setup lowering", () => {
     expect(typeCounts((await build(script, given).solveAll({ limit: 1 }))[0])).toEqual(expected);
   });
 
+  // Ten seats start with no Outsiders. The Baron adds two. The Godfather must add or remove one.
+  test.each([
+    ["Imp", [1, 3]],
+    ["Fang Gu", [2, 4]],
+    ["Vigormortis", [0, 2]],
+  ] as const)("the Baron and Godfather combine their changes with %s", async (demon, allowed: readonly number[]) => {
+    const script = table(10, demon, "Godfather", "Baron", ...OUTSIDERS, "Butler", ...T6, "Knight");
+    const fixed = { A: demon, B: "Godfather", C: "Baron" } as const;
+    await Promise.all(
+      [0, 1, 2, 3, 4].map(async (outsiders) => {
+        const worlds = await build(script, { fixed, outsiders }).solveAll({ limit: 1 });
+        expect(worlds).toHaveLength(allowed.includes(outsiders) ? 1 : 0);
+      }),
+    );
+  });
+
   test.each<[string, "legal" | "illegal", Table, NonNullable<Given["fixed"]>]>([
     ["a Lord of Typhon between two Minions", "legal", TYPHON, { A: "Lord of Typhon", B: "Poisoner", H: "Spy" }],
     ["a Lord of Typhon apart from two Minions", "illegal", TYPHON, { A: "Lord of Typhon", C: "Poisoner", D: "Spy" }],

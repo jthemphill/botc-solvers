@@ -2,7 +2,7 @@ import { hasAbilityAt } from "../model/abilities";
 import type { CharacterName } from "../model/characters";
 import type { Bool, Game } from "../model/game";
 import { soberAndHealthy } from "../model/health";
-import { registersAsAlignment, registersAsEvil } from "../model/registration";
+import { registerDifferently } from "../model/registration";
 import {
   day,
   healthTimingForDayAbility,
@@ -13,19 +13,17 @@ import {
   type Timing,
 } from "../model/timing";
 import type { TimelineEventDoc, TimelineEventType } from "../schema/puzzleDoc";
+import { applyGolemNominations } from "./golem";
 import { scarletWomanCatches } from "./demonPath";
 import { healthyRoleAliveAt, roleAtBeforeEvent, type BuildDoc } from "./doc";
 import type { NightDeaths } from "./nightDeaths";
-import { deathProtectionAt, executionSurvivalAt, healthyHolder, registerFoolExecutionProtection } from "./protection";
+import { deathProtectionAt, executionSurvivalAt, healthyHolder } from "./protection";
 
 type EventRule = (game: Game, doc: BuildDoc, event: TimelineEventDoc) => void;
 
 /** A player that survives an execution has protection. */
 const survivesExecution: EventRule = (game, doc, { players, timing }) => {
-  for (const player of players) {
-    const fool = registerFoolExecutionProtection(game, doc, player, timing);
-    game.addTruth(executionSurvivalAt(game, doc, player, timing, fool));
-  }
+  for (const player of players) game.addTruth(executionSurvivalAt(game, doc, player, timing));
 };
 
 /** A player that dies in the day has no protection from death. */
@@ -36,16 +34,7 @@ const noProtection: EventRule = (game, doc, { players, timing }) => {
 /** The Doomsayer caller and the dead player register with the same alignment. */
 const doomsayerCall: EventRule = (game, _doc, { caller, players }) => {
   if (caller === undefined) return;
-  for (const player of players)
-    game.addTruth(
-      game.anyOf([
-        game.allOf([
-          registersAsAlignment(game, caller, "good", night(1)),
-          registersAsAlignment(game, player, "good", night(1)),
-        ]),
-        game.allOf([registersAsEvil(game, caller, night(1)), registersAsEvil(game, player, night(1))]),
-      ]),
-    );
+  for (const player of players) game.addFalse(registerDifferently(game, caller, player, night(1)));
 };
 
 /** A living Witch that was sober and healthy in the night cursed the caller. */
@@ -62,11 +51,6 @@ const witchCurse: EventRule = (game, doc, event) => {
       ]),
     );
   game.addTruth(game.anyOf(witches));
-};
-
-/** The nomination of a sober and healthy Golem kills the player. */
-const golemNomination: EventRule = (game, _doc, { caller, timing }) => {
-  if (caller !== undefined && game.has("Golem")) game.addTruth(healthyHolder(game, caller, "Golem", timing));
 };
 
 /** A sober and healthy Tinker can die at any time. */
@@ -116,7 +100,7 @@ const EVENT_RULES: Readonly<Record<TimelineEventType, readonly EventRule[]>> = {
   survivedExecution: [survivesExecution],
   resurrection: [],
   nightDeath: [],
-  nominationDeath: [noProtection, golemNomination, nominationDeath],
+  nominationDeath: [noProtection, nominationDeath],
   witchCurse: [noProtection, witchCurse, scarletWomanCatchesDemon],
   slayerShot: [noProtection, scarletWomanCatchesDemon],
   execution: [noProtection, execution],
@@ -125,6 +109,7 @@ const EVENT_RULES: Readonly<Record<TimelineEventType, readonly EventRule[]>> = {
 };
 
 export function applyTimelineConstraints(game: Game, doc: BuildDoc): void {
+  applyGolemNominations(game, doc);
   for (const event of doc.timeline ?? []) for (const rule of EVENT_RULES[event.type]) rule(game, doc, event);
 }
 

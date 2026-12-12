@@ -2,12 +2,11 @@ import { hasAbilityAt } from "../model/abilities";
 import { choose } from "../model/actions";
 import { CHARACTERS, alignmentOf, type Alignment, type CharacterName } from "../model/characters";
 import type { Bool, Game } from "../model/game";
-import { soberAndHealthyBeforeCharacterChange } from "../model/health";
-import { addInfoClaim } from "../model/info";
+import { soberAndHealthy } from "../model/health";
 import { addMapValue } from "../model/keys";
 import { day, night, phaseOf, type Timing } from "../model/timing";
 import { claimRole } from "./claimContext";
-import { characterTypeBeforeEvent, type BuildDoc } from "./doc";
+import { type BuildDoc } from "./doc";
 import type { BuildClaim } from "./philosopher";
 
 /** The players that a Cerenovus can make mad. The key is the player, the character, and the time. */
@@ -26,7 +25,7 @@ function playerAndCharacter(game: Game, role: "Pit-Hag" | "Cerenovus", actor: st
   // A Cerenovus chooses a good character.
   const roles = game.script.filter((candidate) => role === "Pit-Hag" || alignmentOf(candidate) === "good");
   const characters = choose(game, { rule: `${role}:character`, actor, timing, count: 1, active }, roles);
-  const healthy = soberAndHealthyBeforeCharacterChange(game, actor, timing);
+  const healthy = soberAndHealthy(game, actor, timing, true);
   return [...players.choices].flatMap(([player, selectedPlayer]) =>
     roles.map((character) => {
       const selectedCharacter = characters.choices.get(character) ?? game.constantBool(false);
@@ -40,7 +39,7 @@ function applyPitHag(game: Game, actor: string, timing: Timing): void {
   for (const { player, character, selected } of playerAndCharacter(game, "Pit-Hag", actor, timing)) {
     const inPlay = game.anyOf(game.players.map((holder) => game.characterBefore(holder, character, timing)));
     const active = game.allOf([selected, inPlay.not()]);
-    game.changes.push({ player, character, timing, active, rule: "Pit-Hag" });
+    game.replaceCharacter(player, character, timing, active, "Pit-Hag");
     if (CHARACTERS[character].type === "demon") game.add(["pitHagDemon", timing], active);
   }
 }
@@ -123,28 +122,6 @@ export function applyChangedRoleClaimExplanations(game: Game, doc: BuildDoc, mad
       ]),
     );
   }
-}
-
-/**
- * A Snake Charmer check in a night with a death report reads the characters before the deaths.
- * Returns the claims without these checks.
- */
-export function applySnakeCharmerChecksBeforeDeaths(game: Game, doc: BuildDoc): readonly BuildClaim[] {
-  const reports = (doc.timeline ?? []).filter((event) => event.type === "nightDeath");
-  const deaths = new Map(reports.map((event) => [event.timing, event]));
-  if (game.rolesOfType("demon").length === 0) return doc.claims;
-  return doc.claims.map((claim) => {
-    if (claim.type !== "Snake Charmer") return claim;
-    for (const { player, demon, timing } of claim.checks) {
-      const event = deaths.get(timing);
-      if (event === undefined) continue;
-      const demonBefore = characterTypeBeforeEvent(game, doc, player, "demon", event);
-      const learned = demon ? demonBefore : demonBefore.not();
-      addInfoClaim(game, { player: claim.name, role: "Snake Charmer", timing, learned });
-    }
-    const later = claim.checks.filter((check) => !deaths.has(check.timing));
-    return later.length === claim.checks.length ? claim : { ...claim, checks: later };
-  });
 }
 
 /**

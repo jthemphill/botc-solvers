@@ -5,8 +5,6 @@ import {
   gainedAbilityClaim,
   isStructuredClaim,
   type StructuredClaim,
-  type TimelineEventDoc,
-  type TimelineEventType,
 } from "../schema/puzzleDoc";
 import { compactTimingLabel, formatAndList, formatList, statementSummary, timingLabel } from "./summaryFormat";
 
@@ -25,7 +23,12 @@ function abilitySummary<T extends StructuredClaim["type"]>(claim: StructuredClai
 
 /** Returns the text, or the fallback when the text is absent or blank. */
 function textOr(text: string | undefined, fallback: string): string {
-  return text === undefined || text.trim() === "" ? fallback : text.trim();
+  const trimmed = text?.trim() ?? "";
+  return trimmed || fallback;
+}
+
+function prefix(timing: Timing | undefined, separator: string): string {
+  return timing === undefined ? "" : compactTimingLabel(timing) + separator;
 }
 
 function plural(count: number): string {
@@ -54,10 +57,14 @@ function rowTiming(row: TimedRow, index: number, firstNight = 1): string {
 /** Returns one entry for each filled row, with the timing of the row. */
 function timedRows<R extends TimedRow>(
   rows: readonly R[] | undefined,
+  empty: string,
   text: (row: R) => string,
   firstNight = 1,
-): string[] {
-  return filled(rows).map((row, index) => `${rowTiming(row, index, firstNight)}: ${text(row)}`);
+): string {
+  return joinOr(
+    filled(rows).map((row, index) => `${rowTiming(row, index, firstNight)}: ${text(row)}`),
+    empty,
+  );
 }
 
 function joinOr(entries: readonly string[], empty: string, separator = "; "): string {
@@ -65,10 +72,7 @@ function joinOr(entries: readonly string[], empty: string, separator = "; "): st
 }
 
 function nightlyChoiceSummary(choices: readonly (TimedRow & { readonly player: string })[] | undefined, verb: string) {
-  return joinOr(
-    timedRows(choices, (choice) => `${verb} ${choice.player}`),
-    "No choices",
-  );
+  return timedRows(choices, "No choices", (choice) => `${verb} ${choice.player}`);
 }
 
 /** Returns the phrase for a day timing in a sentence. */
@@ -96,9 +100,10 @@ const SUMMARIES: { readonly [T in StructuredClaim["type"]]: (claim: StructuredCl
       ? "Assassin ability unused"
       : `${compactTimingLabel(claim.timing ?? "night_2")}: killed ${claim.target}`,
   Acrobat: (claim) =>
-    joinOr(
-      timedRows(claim.choices, (choice) => `chose ${choice.player}, ${choice.died ? "died" : "survived"}`),
+    timedRows(
+      claim.choices,
       "No Acrobat choices",
+      (choice) => `chose ${choice.player}, ${choice.died ? "died" : "survived"}`,
     ),
   Artist: (claim) =>
     (claim.info ?? [])
@@ -112,27 +117,19 @@ const SUMMARIES: { readonly [T in StructuredClaim["type"]]: (claim: StructuredCl
   Chef: (claim) =>
     claim.count === undefined ? "No count reported" : `${claim.count} adjacent evil pair${plural(claim.count)}`,
   Chambermaid: (claim) =>
-    joinOr(
-      timedRows(claim.checks, (check) => `${check.left} + ${check.right}, ${check.count} woke`),
-      "No Chambermaid checks",
-    ),
-  Empath: (claim) => {
-    const timing = claim.timing === undefined ? "" : `${compactTimingLabel(claim.timing)}: `;
-    return `${timing}${claim.count ?? "unknown"} evil neighbor${plural(claim.count ?? 0)}`;
-  },
-  Exorcist: (claim) =>
-    joinOr(
-      timedRows(claim.choices, (choice) => `chose ${choice.player}`, 2),
-      "No Exorcist choices",
-    ),
+    timedRows(claim.checks, "No Chambermaid checks", (check) => `${check.left} + ${check.right}, ${check.count} woke`),
+  Empath: ({ count, timing }) => `${prefix(timing, ": ")}${count ?? "unknown"} evil neighbor${plural(count ?? 0)}`,
+  Exorcist: (claim) => timedRows(claim.choices, "No Exorcist choices", (choice) => `chose ${choice.player}`, 2),
   Innkeeper: (claim) => {
     const choices = (claim.choices ?? []).filter((choice) => choice.players.length > 0);
-    return joinOr(
-      timedRows(choices, (choice) => `protected ${formatAndList(choice.players)}; one drunk`, 2),
+    return timedRows(
+      choices,
       "No Innkeeper choices",
+      (choice) => `protected ${formatAndList(choice.players)}; one drunk`,
+      2,
     );
   },
-  Goon: (claim) => timedRows(claim.alignments, (entry) => entry.alignment).join("; "),
+  Goon: (claim) => timedRows(claim.alignments, "", (entry) => entry.alignment),
   "Devil's Advocate": (claim) => nightlyChoiceSummary(claim.choices, "protected"),
   Sailor: (claim) => nightlyChoiceSummary(claim.choices, "drank with"),
   Godfather: (claim) =>
@@ -146,12 +143,10 @@ const SUMMARIES: { readonly [T in StructuredClaim["type"]]: (claim: StructuredCl
       ? "No Moonchild choice"
       : `${compactTimingLabel(claim.timing ?? "day_1")}: chose ${claim.chosen}`,
   Flowergirl: (claim) =>
-    joinOr(
-      timedRows(
-        claim.votes,
-        (vote) => `${formatAndList(vote.voters, "Nobody")} voted -> ${vote.demonVoted ? "yes" : "no"}`,
-      ),
+    timedRows(
+      claim.votes,
       "No Flowergirl votes",
+      (vote) => `${formatAndList(vote.voters, "Nobody")} voted -> ${vote.demonVoted ? "yes" : "no"}`,
     ),
   Investigator: (claim) => `${formatList(claim.among)} is ${rolePhrase(claim.role, "a Minion")}.`,
   Librarian: (claim) =>
@@ -160,19 +155,16 @@ const SUMMARIES: { readonly [T in StructuredClaim["type"]]: (claim: StructuredCl
       : `${formatList(claim.among ?? [])} is ${rolePhrase(claim.role, "an Outsider")}.`,
   Washerwoman: (claim) => `${formatList(claim.among)} is ${rolePhrase(claim.role, "a Townsfolk")}.`,
   FortuneTeller: (claim) =>
-    joinOr(
-      timedRows(claim.checks, (check) => `${check.left} + ${check.right} -> ${check.yes ? "yes" : "no"}`),
+    timedRows(
+      claim.checks,
       "I checked nobody yet",
+      (check) => `${check.left} + ${check.right} -> ${check.yes ? "yes" : "no"}`,
     ),
   Undertaker: (claim) => `${textOr(claim.player, "Executed player")} was ${claim.role ?? "unknown"}`,
   Noble: (claim) => `${formatList(claim.oneEvilAmong ?? claim.among ?? [])}: ${claim.evilCount ?? 1} evil`,
   Steward: (claim) => `${textOr(claim.goodPlayer, "Someone")} is good`,
   Knight: (claim) => knightSummary(claim.noDemonAmong),
-  Gambler: (claim) =>
-    joinOr(
-      timedRows(claim.guesses, (guess) => `${guess.player}=${guess.role}`),
-      "No Gambler guesses",
-    ),
+  Gambler: (claim) => timedRows(claim.guesses, "No Gambler guesses", (guess) => `${guess.player}=${guess.role}`),
   Seamstress: (claim) =>
     claim.aligned === undefined
       ? "No alignment reported"
@@ -182,7 +174,7 @@ const SUMMARIES: { readonly [T in StructuredClaim["type"]]: (claim: StructuredCl
       .filter(([player]) => player.trim() !== "")
       .map(([player, role]) => `${player} as ${role}`);
     const correct = claim.correctCount === undefined ? "correct count unknown" : `${claim.correctCount} correct`;
-    const result = claim.timing === undefined ? correct : `${compactTimingLabel(claim.timing)} · ${correct}`;
+    const result = prefix(claim.timing, " · ") + correct;
     return `D1 · ${joinOr(guesses, "No guesses", ", ")}\n${result}`;
   },
   Dreamer: (claim) => `${textOr(claim.player, "Player")} is ${formatList(claim.roles)}`,
@@ -193,10 +185,9 @@ const SUMMARIES: { readonly [T in StructuredClaim["type"]]: (claim: StructuredCl
       : `Demon ${claim.distance} step${plural(claim.distance)} from nearest Minion`,
   Gossip: (claim) =>
     joinOr(
-      filled(claim.statements).map((statement) => {
-        const timing = statement.timing === undefined ? "" : `${compactTimingLabel(statement.timing)} · `;
-        return timing + statementSummary(statement.expression.trim());
-      }),
+      filled(claim.statements).map(
+        ({ timing, expression }) => prefix(timing, " · ") + statementSummary(expression.trim()),
+      ),
       "No Gossip statements",
       "\n",
     ),
@@ -205,11 +196,7 @@ const SUMMARIES: { readonly [T in StructuredClaim["type"]]: (claim: StructuredCl
     const drunk = (claim.drunkTimings ?? []).map(compactTimingLabel);
     return `Chose ${claim.role ?? "no role"}${choiceTiming}${drunk.length === 0 ? "" : `; drunk ${drunk.join(", ")}`}.`;
   },
-  Legionary: (claim) =>
-    joinOr(
-      timedRows(claim.counts, (entry) => `${entry.count} living evil`),
-      "No Legionary counts",
-    ),
+  Legionary: (claim) => timedRows(claim.counts, "No Legionary counts", (entry) => `${entry.count} living evil`),
   Mathematician: (claim) =>
     joinOr(
       (claim.malfunctions ?? []).map(
@@ -242,7 +229,9 @@ const SUMMARIES: { readonly [T in StructuredClaim["type"]]: (claim: StructuredCl
       "No Princess nominations",
     ),
   Prodigy: (claim) => {
-    const checks = timedRows(claim.checks, (check) => `${check.chosen} -> ${check.learned}`);
+    const checks = filled(claim.checks).map(
+      (check, i) => `${rowTiming(check, i)}: ${check.chosen} -> ${check.learned}`,
+    );
     return checks.length === 0 ? "No Prodigy checks" : `I checked: ${checks.join(", ")}.`;
   },
   Puzzlemaster: (claim) =>
@@ -256,6 +245,14 @@ const SUMMARIES: { readonly [T in StructuredClaim["type"]]: (claim: StructuredCl
   Ravenkeeper: (claim) =>
     claim.player === undefined ? "No Ravenkeeper pick yet" : `${claim.player} is ${rolePhrase(claim.role, "unknown")}.`,
   Sage: (claim) => (claim.demonAmong?.length ? `${formatList(claim.demonAmong)} is the Demon` : "No names reported"),
+  Golem: (claim) =>
+    claim.target
+      ? outcomeSummary(
+          `I nominated ${claim.target} on ${onTiming(claim.timing, "that day")}`,
+          claim.killed,
+          "they died",
+        )
+      : "I am the Golem",
   Slayer: (claim) =>
     outcomeSummary(
       `I shot ${claim.target ?? "someone"} on ${onTiming(claim.timing, "that day")}`,
@@ -263,16 +260,12 @@ const SUMMARIES: { readonly [T in StructuredClaim["type"]]: (claim: StructuredCl
       "they died",
     ),
   "Snake Charmer": (claim) =>
-    joinOr(
-      timedRows(claim.checks, (check) => `${check.player} is ${check.demon ? "" : "not "}the Demon`),
-      "No check yet",
-    ),
+    timedRows(claim.checks, "No check yet", (check) => `${check.player} is ${check.demon ? "" : "not "}the Demon`),
   VillageIdiot: (claim) => {
     if (claim.checks.length === 0) return "No checks yet";
-    const checks = claim.checks.map((check) => {
-      const timing = check.timing === undefined ? "" : `${compactTimingLabel(check.timing)} `;
-      return `${timing}${check.player} -> ${check.good ? "good" : "evil"}`;
-    });
+    const checks = claim.checks.map(
+      ({ timing, player, good }) => `${prefix(timing, " ")}${player} -> ${good ? "good" : "evil"}`,
+    );
     return `I checked: ${checks.join(", ")}.`;
   },
   Klutz: (claim) => (claim.chosen === undefined ? "No Klutz choice" : `Chose ${claim.chosen}.`),
@@ -304,20 +297,3 @@ const SUMMARIES: { readonly [T in StructuredClaim["type"]]: (claim: StructuredCl
     return `${chosen} ${claim.learned ? "learned" : "did not learn"} Nightwatchman.${confirmed}`;
   },
 };
-
-export const TIMELINE_EVENT_TYPE_OPTIONS: readonly { type: TimelineEventType; label: string }[] = [
-  { type: "execution", label: "Execution" },
-  { type: "survivedExecution", label: "Survived Execution" },
-  { type: "nightDeath", label: "Night Death" },
-  { type: "tinkerDeath", label: "Tinker Death" },
-  { type: "resurrection", label: "Resurrection" },
-  { type: "slayerShot", label: "Slayer Shot" },
-  { type: "witchCurse", label: "Witch Curse" },
-  { type: "nominationDeath", label: "Nomination Death" },
-  { type: "doomsayerDeath", label: "Doomsayer Death" },
-];
-
-export function timelineEventAction(event: TimelineEventDoc): string {
-  if (event.type === "nightDeath") return event.players.length === 1 ? "Death" : "Deaths";
-  return TIMELINE_EVENT_TYPE_OPTIONS.find(({ type }) => type === event.type)?.label ?? event.type;
-}

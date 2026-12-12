@@ -2,6 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { claimSummary } from "./claimSummary";
 
 describe("claimSummary", () => {
+  test("summarizes Golem nominations and unknown outcomes", () => {
+    const claim = { type: "Golem", name: "Ann", target: "Eve", timing: "day_3" } as const;
+    expect(claimSummary(claim)).toBe("I nominated Eve on day 3.");
+    expect(claimSummary({ ...claim, killed: true })).toBe("I nominated Eve on day 3 and they died.");
+    expect(claimSummary({ ...claim, killed: false })).toBe("I nominated Eve on day 3 and nothing happened.");
+    expect(claimSummary({ type: "Golem", name: "Ann" })).toBe("I am the Golem");
+  });
+
   test("summarizes Professor actions with target and timing", () => {
     expect(claimSummary({ type: "Professor", name: "Ann", timing: "night_3", target: "Eve" })).toBe(
       "I chose to resurrect Eve on night 3.",

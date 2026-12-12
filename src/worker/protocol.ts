@@ -1,5 +1,5 @@
-import type { SolveReport } from "../model/game";
-import type { ChoiceWitness, TraceWitness } from "../model/world";
+import type { SolveSummary } from "../model/solve";
+import type { World } from "../model/world";
 import type { PuzzleDoc } from "../schema/puzzleDoc";
 
 export type SolveRequest = {
@@ -9,20 +9,11 @@ export type SolveRequest = {
   readonly limit?: number;
 };
 
-export type SerializableWorld = {
-  readonly trace?: TraceWitness;
-  readonly actions?: readonly ChoiceWitness[];
-  readonly actual: ReadonlyArray<readonly [string, string]>;
-  readonly apparent: ReadonlyArray<readonly [string, string]>;
-  readonly drunk: readonly string[];
-};
-
-export type SolveSummary = Omit<SolveReport, "worlds"> & {
-  readonly buildMs: number;
-};
+/** Structured clone preserves maps and sets. The UI reads only these fields. */
+export type SerializableWorld = Pick<World, "actual" | "apparent" | "drunk" | "trace" | "actions">;
 export type Solved = {
   readonly worlds: readonly SerializableWorld[];
-  readonly summary: SolveSummary;
+  readonly summary: SolveSummary & { readonly buildMs: number };
 };
 
 export type SolveResponse =

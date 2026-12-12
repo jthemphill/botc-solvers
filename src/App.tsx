@@ -155,7 +155,7 @@ function solverMessage(solver: SolverState): readonly [string, string] {
   if (solver.phase !== "done") return ["Finding solutions…", "Checking the current puzzle."];
   const { worlds, summary } = solver;
   if (summary.status === "unknown") {
-    return ["Search incomplete", summary.reason ?? "The solver stopped before completing the search."];
+    return ["Search incomplete", summary.reason];
   }
   if (worlds.length === 0) return ["No matching solutions", "Review the script, claims, and events."];
   const count = `${worlds.length}${summary.stopped === "limit" ? "+" : ""}`;

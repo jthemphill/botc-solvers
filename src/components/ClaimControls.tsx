@@ -6,7 +6,7 @@ import type { Field, Kind } from "../schema/claimField";
 import { isTiming } from "../model/timing";
 import { type FieldRecord, isRecord, listOf, listValue, type PuzzleDoc } from "../schema/puzzleDoc";
 import { jugglerGuessRoleOptions } from "../state/scriptRoles";
-import { RoleListEditor, RoleTypeahead, sortedRoleNames } from "./RolePicker";
+import { RoleListEditor, RoleTypeahead } from "./RolePicker";
 import { timingLabel } from "./summaryFormat";
 
 const TIMINGS = Array.from({ length: 10 }, (_, index) => [`night_${index + 1}`, `day_${index + 1}`]).flat();
@@ -21,7 +21,7 @@ export type ControlProps<K extends Kind> = {
   readonly context: Context;
 };
 
-export function strings(value: unknown): string[] {
+function strings(value: unknown): string[] {
   return listOf(value).filter((entry) => typeof entry === "string");
 }
 
@@ -36,29 +36,53 @@ function expressionError(source: string): string | undefined {
   }
 }
 
-export function PlayerSelect({ field, value, onChange, context }: ControlProps<"player">) {
-  const { doc, claim } = context;
-  const players = field.notSelf === true ? doc.players.filter((player) => player !== claim["name"]) : doc.players;
-  const absent = field.required === true ? "" : undefined;
+function availablePlayers({ field, context: { doc, claim } }: ControlProps<"player" | "players">) {
+  return field.notSelf ? doc.players.filter((player) => player !== claim["name"]) : doc.players;
+}
+
+type SelectProps = {
+  label?: string;
+  value: unknown;
+  options: readonly string[];
+  captions?: readonly string[];
+  blank?: string;
+  onChange: (value: string) => void;
+};
+
+function Select({ label, value, options, captions, blank, onChange }: SelectProps) {
   return (
     <select
-      aria-label={field.aria ?? field.label ?? "Player"}
-      value={typeof value === "string" ? value : ""}
-      onChange={(event) => onChange(event.target.value === "" ? absent : event.target.value)}
+      aria-label={label}
+      value={typeof value === "boolean" || typeof value === "string" ? String(value) : ""}
+      onChange={(event) => onChange(event.target.value)}
     >
-      <option value="">—</option>
-      {players.map((player) => (
-        <option key={player} value={player}>
-          {player}
+      {blank !== undefined && <option value="">{blank}</option>}
+      {options.map((option, i) => (
+        <option key={option} value={option}>
+          {captions?.[i] ?? option}
         </option>
       ))}
     </select>
   );
 }
 
-export function PlayerChecks({ field, value, onChange, context }: ControlProps<"players">) {
-  const { doc, claim } = context;
-  const players = field.notSelf === true ? doc.players.filter((player) => player !== claim["name"]) : doc.players;
+export function PlayerSelect(props: ControlProps<"player">) {
+  const { field, value, onChange } = props;
+  const blank = field.required ? "" : undefined;
+  return (
+    <Select
+      label={field.aria ?? field.label ?? "Player"}
+      value={value}
+      options={availablePlayers(props)}
+      blank="—"
+      onChange={(name) => onChange(name || blank)}
+    />
+  );
+}
+
+export function PlayerChecks(props: ControlProps<"players">) {
+  const { field, value, onChange } = props;
+  const players = availablePlayers(props);
   const selected = strings(value);
   const full = field.max !== undefined && selected.length >= field.max;
   return (
@@ -115,7 +139,7 @@ export function RoleSelect({ field, value, onChange, context }: ControlProps<"ro
         else if (field.required !== true) onChange(undefined);
       }}
       allowEmpty={field.required !== true}
-      options={sortedRoleNames(roles)}
+      options={roles}
       ariaLabel={field.aria ?? field.label}
     />
   );
@@ -126,7 +150,7 @@ export function RoleList({ field, value, onChange, context }: ControlProps<"role
     <RoleListEditor
       value={strings(value)}
       onChange={(roles) => onChange(listValue(field, roles.filter(isCharacterName)))}
-      options={sortedRoleNames(context.doc.script)}
+      options={context.doc.script}
       label={field.aria ?? field.label ?? "Roles"}
       maxSelections={field.max}
     />
@@ -150,7 +174,7 @@ export function GuessRows({ value, onChange, context }: ControlProps<"guesses">)
               value={typeof role === "string" ? role : undefined}
               onChange={(next) => set(player, next)}
               allowEmpty
-              options={sortedRoleNames(jugglerGuessRoleOptions(context.doc, player))}
+              options={jugglerGuessRoleOptions(context.doc, player)}
               ariaLabel={`${player} Juggler guessed role`}
             />
           </Fragment>
@@ -160,21 +184,18 @@ export function GuessRows({ value, onChange, context }: ControlProps<"guesses">)
   );
 }
 
+const TIME_LABELS = TIMINGS.map(timingLabel);
 export function TimingSelect({ field, value, onChange }: ControlProps<"timing">) {
   const absent = field.blank === undefined ? (field.fallback ?? "night_1") : "";
   return (
-    <select
-      aria-label={field.aria ?? field.label}
-      value={typeof value === "string" ? value : absent}
-      onChange={(event) => onChange(isTiming(event.target.value) ? event.target.value : undefined)}
-    >
-      {field.blank !== undefined && <option value="">{field.blank}</option>}
-      {TIMINGS.map((timing) => (
-        <option key={timing} value={timing}>
-          {timingLabel(timing)}
-        </option>
-      ))}
-    </select>
+    <Select
+      label={field.aria ?? field.label}
+      options={TIMINGS}
+      captions={TIME_LABELS}
+      blank={field.blank}
+      value={value ?? absent}
+      onChange={(next) => onChange(isTiming(next) ? next : undefined)}
+    />
   );
 }
 
@@ -234,32 +255,26 @@ export function BooleanControl(props: ControlProps<"boolean">) {
     );
   }
   return (
-    <select
-      aria-label={field.label}
-      value={typeof value === "boolean" ? String(value) : ""}
-      onChange={(event) => onChange(event.target.value === "" ? undefined : event.target.value === "true")}
-    >
-      {field.required !== true && <option value="">-</option>}
-      <option value="true">{field.options[0]}</option>
-      <option value="false">{field.options[1]}</option>
-    </select>
+    <Select
+      label={field.label}
+      value={value}
+      options={["true", "false"]}
+      captions={field.options}
+      blank={field.required ? undefined : "-"}
+      onChange={(next) => onChange(next === "" ? undefined : next === "true")}
+    />
   );
 }
 
 export function EnumSelect({ field, value, onChange }: ControlProps<"enum">) {
   return (
-    <select
-      aria-label={field.label}
-      value={typeof value === "string" ? value : ""}
-      onChange={(event) => onChange(event.target.value === "" ? undefined : event.target.value)}
-    >
-      {field.required !== true && <option value="">-</option>}
-      {field.options.map((option) => (
-        <option key={option} value={option}>
-          {option}
-        </option>
-      ))}
-    </select>
+    <Select
+      label={field.label}
+      value={value}
+      options={field.options}
+      blank={field.required ? undefined : "-"}
+      onChange={(next) => onChange(next || undefined)}
+    />
   );
 }
 

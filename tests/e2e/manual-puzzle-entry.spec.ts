@@ -29,6 +29,50 @@ for (const { name, script, claims } of CLAIM_EDITOR_CASES) {
   });
 }
 
+test("Golem nominations update claims, deaths, and solutions through export and import", async ({ page }) => {
+  const players = ["Ada", "Ben", "Cara", "Drew", "Eve"];
+  const script = ["Golem", "Chef", "Imp", "Soldier", "Saint"] as const;
+  await enterPuzzle(page, {
+    players,
+    script,
+    setup: "none",
+    constraints: players.map((player, index) => ({ expression: `${player}.initial_role == ${script[index]}` })),
+    claims: [{ type: "Golem", name: "Ada", target: "Ben", timing: "day_1", killed: true }],
+  });
+  await showSolutions(page);
+  const count = page
+    .getByRole("region", { name: "Solutions", exact: true })
+    .getByText("Satisfying worlds:")
+    .locator("strong");
+  const block = claimsPanel(page).locator(".claim-block");
+  await expect(count).toHaveText("1");
+  expect((await exportPuzzleDoc(page)).timeline).toEqual([
+    { type: "nominationDeath", timing: "day_1", caller: "Ada", players: ["Ben"] },
+  ]);
+  await selectPlayerClaims(page, "Ada");
+  await selectField(block, "Target died", "false");
+  await expect(count).toHaveText("0");
+  expect((await exportPuzzleDoc(page)).timeline).toBeUndefined();
+  await selectField(block, "Nominated player", "Cara");
+  await selectField(block, "Nomination timing", "day_2");
+  await expect(count).toHaveText("1");
+  const exported = await exportPuzzleDoc(page);
+  expect(exported.claims).toEqual([{ type: "Golem", name: "Ada", target: "Cara", timing: "day_2", killed: false }]);
+  await page.getByRole("button", { name: "New puzzle", exact: true }).click();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "golem.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(exported)),
+  });
+  await showSolutions(page);
+  await expect(count).toHaveText("1");
+  await selectPlayerClaims(page, "Ada");
+  await expect(block.getByLabel("Nominated player")).toHaveValue("Cara");
+  await expect(block.getByLabel("Nomination timing")).toHaveValue("day_2");
+  await block.getByRole("button", { name: "Remove", exact: true }).click();
+  expect((await exportPuzzleDoc(page)).claims).toEqual([]);
+});
+
 for (const [layout, viewport] of [
   ["desktop", { width: 1280, height: 900 }],
   ["mobile", { width: 390, height: 900 }],

@@ -1,10 +1,17 @@
 import { useState } from "react";
 import { ChevronRight, Moon, Plus, Sun } from "lucide-react";
 import { isTiming } from "../model/timing";
-import type { TimelineEventDoc } from "../schema/puzzleDoc";
-import { formatAndList, TIMELINE_EVENT_TYPE_OPTIONS, timelineEventAction, timingLabel } from "./claimSummary";
+import { TIMELINE_EVENT_TYPES, type TimelineEventDoc } from "../schema/puzzleDoc";
+import { formatAndList, timingLabel } from "./claimSummary";
 import { Modal } from "./Modal";
-import { EVENT_KINDS, nextTiming, timingForType, timingOptions } from "./timelineEvents";
+import {
+  EVENT_KINDS,
+  eventTitle,
+  timelineEventAction,
+  nextTiming,
+  timingForType,
+  timingOptions,
+} from "./timelineEvents";
 
 type Cause = Pick<TimelineEventDoc, "type" | "timing">;
 
@@ -17,13 +24,13 @@ function CauseFields({ event, onChange }: { event: Cause; onChange: (cause: Caus
         <select
           value={event.type}
           onChange={(change) => {
-            const type = TIMELINE_EVENT_TYPE_OPTIONS.find((option) => option.type === change.target.value)?.type;
+            const type = TIMELINE_EVENT_TYPES.find((option) => option === change.target.value);
             if (type) onChange({ type, timing: timingForType(type, event.timing) });
           }}
         >
-          {TIMELINE_EVENT_TYPE_OPTIONS.map((option) => (
-            <option key={option.type} value={option.type}>
-              {option.label}
+          {Object.keys(EVENT_KINDS).map((type) => (
+            <option key={type} value={type}>
+              {eventTitle(type)}
             </option>
           ))}
         </select>

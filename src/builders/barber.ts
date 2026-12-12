@@ -1,6 +1,6 @@
 import { choose } from "../model/actions";
 import type { Bool, Game } from "../model/game";
-import { soberAndHealthy, soberAndHealthyBeforeCharacterChange } from "../model/health";
+import { soberAndHealthy } from "../model/health";
 import { previousDayForNight, type Timing } from "../model/timing";
 import { isTimelineDeathEvent } from "../schema/puzzleDoc";
 import type { BuildDoc } from "./doc";
@@ -16,12 +16,8 @@ function barberDeaths(game: Game, doc: BuildDoc, timing: Timing): ReadonlyMap<st
       const key = JSON.stringify([event.timing, player]);
       if (triggers.has(key)) continue;
       const atNight = event.timing === timing;
-      const barber = atNight
-        ? game.characterBefore(player, "Barber", timing)
-        : game.characterAt(player, "Barber", event.timing);
-      const healthy = atNight
-        ? soberAndHealthyBeforeCharacterChange(game, player, timing)
-        : soberAndHealthy(game, player, event.timing);
+      const barber = game.characterAt(player, "Barber", event.timing, atNight);
+      const healthy = soberAndHealthy(game, player, event.timing, atNight);
       triggers.set(key, game.allOf([barber, healthy]));
     }
   return triggers;
@@ -31,7 +27,7 @@ function barberDeaths(game: Game, doc: BuildDoc, timing: Timing): ReadonlyMap<st
 function takeCharacter(game: Game, player: string, other: string, timing: Timing, active: Bool): void {
   for (const character of game.script) {
     const had = game.characterBefore(other, character, timing);
-    game.changes.push({ player, character, timing, active: game.allOf([active, had]), rule: "Barber" });
+    game.replaceCharacter(player, character, timing, game.allOf([active, had]), "Barber");
   }
 }
 

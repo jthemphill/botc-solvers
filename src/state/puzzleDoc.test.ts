@@ -4,6 +4,41 @@ import type { SerializableWorld } from "../worker/protocol";
 import { docReducer as reducer, reducer as puzzleReducer, puzzleState } from "./puzzleDoc";
 
 describe("puzzle document reducer", () => {
+  test("Golem nominations maintain deaths through edits, renames, and removal", () => {
+    const doc: PuzzleDoc = { players: ["A", "B", "C"], script: ["Golem"], claims: [] };
+    const claim = { type: "Golem", name: "A", target: "B", timing: "day_1", killed: true } as const;
+    const added = reducer(doc, { type: "addClaim", claim });
+    expect(added.timeline).toEqual([{ type: "nominationDeath", timing: "day_1", caller: "A", players: ["B"] }]);
+    const renamed = reducer(added, { type: "renamePlayer", index: 1, name: "Bea" });
+    expect(renamed.claims).toEqual([{ ...claim, target: "Bea" }]);
+    expect(renamed.timeline?.[0]?.players).toEqual(["Bea"]);
+    const changed = reducer(renamed, {
+      type: "updateClaim",
+      index: 0,
+      claim: { ...claim, target: "C", timing: "day_2" },
+    });
+    expect(changed.timeline).toEqual([{ type: "nominationDeath", timing: "day_2", caller: "A", players: ["C"] }]);
+    const survived = reducer(changed, { type: "updateClaim", index: 0, claim: { ...claim, killed: false } });
+    expect(survived.timeline).toBeUndefined();
+    const duplicate = reducer(added, { type: "addClaim", claim });
+    expect(reducer(duplicate, { type: "removeClaim", index: 0 }).timeline).toEqual(added.timeline);
+    expect(reducer(added, { type: "removeClaim", index: 0 }).timeline).toBeUndefined();
+  });
+
+  test("loading Golem claims shares nomination details with the timeline", () => {
+    const doc: PuzzleDoc = {
+      players: ["A", "B"],
+      script: ["Golem"],
+      claims: [{ type: "Golem", name: "A" }],
+      timeline: [{ type: "nominationDeath", timing: "day_3", caller: "A", players: ["B"] }],
+    };
+    const loaded = reducer(doc, { type: "load", doc });
+    expect(loaded.claims).toEqual([{ type: "Golem", name: "A", target: "B", timing: "day_3", killed: true }]);
+    expect(loaded.timeline).toEqual(doc.timeline);
+    expect(reducer(doc, { type: "load", doc: { ...loaded, timeline: undefined } })).toEqual(loaded);
+    expect(reducer(doc, { type: "load", doc: loaded })).toEqual(loaded);
+  });
+
   test("claim roles are added to the protected script", () => {
     const doc: PuzzleDoc = {
       players: ["A", "B", "C"],
@@ -435,9 +470,11 @@ describe("puzzle document reducer", () => {
     };
     const worlds: readonly SerializableWorld[] = [
       {
-        actual: [["A", "Imp"]],
-        apparent: [["A", "Imp"]],
-        drunk: [],
+        actual: new Map([["A", "Imp"]]),
+        apparent: new Map([["A", "Imp"]]),
+        drunk: new Set(),
+        trace: { initial: { A: "Imp" }, transitions: [], snapshots: [] },
+        actions: [],
       },
     ];
 
@@ -449,13 +486,15 @@ describe("puzzle document reducer", () => {
       buildMs: 0,
       metrics: { variables: 0, clauses: 1, backendCalls: 1, finalizeMs: 0, solveMs: 0 },
     } as const;
-    const solving = puzzleReducer(puzzleState(doc), { type: "solve", status: "started", doc });
-    const solved = puzzleReducer(solving, { type: "solve", status: "succeeded", doc, worlds, summary });
+    const solving = puzzleReducer(puzzleState(doc), { type: "solve", doc, solver: { phase: "running" } });
+    const done = { type: "solve", doc, solver: { phase: "done", worlds, summary } } as const;
+    const solved = puzzleReducer(solving, done);
+    expect(puzzleReducer(solved, done)).toBe(solved);
 
     expect(solved.solver).toEqual({ phase: "done", worlds, summary });
 
     const loaded = puzzleReducer(solving, { type: "load", doc: nextDoc });
-    const staleCompletion = puzzleReducer(loaded, { type: "solve", status: "succeeded", doc, worlds, summary });
+    const staleCompletion = puzzleReducer(loaded, done);
 
     expect(staleCompletion.doc.title).toBe("Second");
     expect(staleCompletion).toBe(loaded);

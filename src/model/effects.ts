@@ -214,8 +214,8 @@ export function addXaanPoisoning(game: Game): void {
   for (const role of game.rolesOfType("outsider")) maxOutsiders += CHARACTERS[role].maxCopies ?? 1;
   for (let count = 1; count <= maxOutsiders; count += 1) {
     const timing: Timing = `night_${count}`;
-    const key = ["roleActive", timing, "Xaan"];
-    const active = game.defer(["xaanActive", timing], () => game.sources(key)[0] ?? game.roleInPlay("Xaan"));
+    const key = ["roleActive", timing, "Xaan"] as const;
+    const active = game.defer(key, () => game.sources(key)[0] ?? game.roleInPlay("Xaan"));
     const poisons = game.allOf([active, game.boolSumEquals(outsiders, count)]);
     for (const player of game.players)
       addPoisonOverride(game, player, timing, game.allOf([poisons, game.hasCharacterType(player, "townsfolk")]));

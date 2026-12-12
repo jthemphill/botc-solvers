@@ -33,6 +33,16 @@ export const EVENT_KINDS: Record<TimelineEventType, EventKind> = {
   doomsayerDeath: { mark: "night-kill", label: "died to the Doomsayer", glyph: "D", phases: ["day"], caller: true },
 };
 
+/** The title of each event is its name with a space before each capital letter. */
+export function eventTitle(type: string): string {
+  return type.charAt(0).toUpperCase() + type.slice(1).replace(/[A-Z]/g, " $&");
+}
+
+export function timelineEventAction(event: TimelineEventDoc): string {
+  if (event.type === "nightDeath") return event.players.length === 1 ? "Death" : "Deaths";
+  return eventTitle(event.type);
+}
+
 /** The first day and the first night in which a public event can occur. */
 const FIRST: Record<Phase, number> = { day: 1, night: 2 };
 

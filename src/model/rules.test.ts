@@ -36,7 +36,7 @@ test("character transitions persist and acquired abilities do not replace charac
   game.addFalse(hasAbilityAt(game, "A", "Artist", "day_3"));
   const { trace } = (await game.solveAll())[0]!;
   expect(validateTraceWitness(trace)).toEqual([]);
-  const bad = { ...trace, snapshots: [{ timing: "day_3" as const, characters: { A: "Philosopher" } }] };
+  const bad: TraceWitness = { ...trace, snapshots: [{ timing: "day_3", characters: { A: "Philosopher" } }] };
   expect(validateTraceWitness(bad).length).toBeGreaterThan(0);
 });
 

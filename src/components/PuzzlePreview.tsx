@@ -12,7 +12,7 @@ import { claimSummary, compactTimingLabel, timingLabel } from "./claimSummary";
 type ReportGroup = { readonly first: number; readonly role: string; readonly clues: readonly string[] };
 
 /** The claim types whose summary gives the timing of the claim. */
-const TIMED_SUMMARIES: ReadonlySet<string> = new Set(["Courtier", "Juggler", "Slayer", "Professor", "Virgin"]);
+const TIMED_SUMMARIES: ReadonlySet<string> = new Set(["Courtier", "Juggler", "Slayer", "Golem", "Professor", "Virgin"]);
 
 function reportHeading(claim: Claim): string {
   const alignment = claim.alignment === undefined ? "" : ` (${claim.alignment})`;

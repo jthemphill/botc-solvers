@@ -74,7 +74,7 @@ describe("DSL", () => {
 
   /** Makes a game without the standard setup. */
   const smallGame = (players: string[], script: CharacterName[]): { game: Game } => ({
-    game: buildPuzzleModel({ players, script, setup: false }, backend),
+    game: buildPuzzleModel({ players, script, setup: "none" }, backend),
   });
 
   /** Makes the puzzle-01 model with each report of the other players. The DSL statements use this model. */
@@ -135,6 +135,19 @@ describe("DSL", () => {
     } catch (e) {
       expect(e).toBeInstanceOf(DslError);
     }
+  });
+
+  test.each([
+    ["role_count(1, A)", "takes (n, player, role, ...)"],
+    ["role_count(1, A, Chef, B)", "takes (n, player, role, ...)"],
+    ["role_at(A, B, night_1)", "argument 2 expected a role"],
+    ["poisoned(A, night_0)", "argument 2 expected a timing identifier"],
+    ["globally_drunk(Chef)", "argument 1 expected a player"],
+    ["chef(A)", "argument 1 expected a number"],
+    ["constructor()", "Unknown function"],
+  ])("rejects the invalid call %s", (source, message) => {
+    const { game } = smallGame(["A", "B"], ["Imp", "Chef"]);
+    expect(() => compile(source, game)).toThrow(message);
   });
 
   test("left and right fields use next and previous seating positions", async () => {

@@ -68,7 +68,6 @@ test("a projection variable in no kept clause stays in the problem, and its enum
   const found: string[] = [];
   for (let call = 0; call < 4 && statuses.at(-1) !== "unsat"; call += 1) {
     // Each call needs the blocking clause from the witness of the call before it.
-    // oxlint-disable-next-line no-await-in-loop
     const result = await backend.solve({ ...problem, clauses: blocked });
     statuses.push(result.status);
     if (result.status !== "sat") break;

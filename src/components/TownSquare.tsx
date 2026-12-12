@@ -5,9 +5,9 @@ import { CharacterArt, characterColor } from "./CharacterArt";
 import type { PuzzleDoc } from "../schema/puzzleDoc";
 import type { PuzzleAction } from "../state/puzzleDoc";
 import { canonicalRoleName } from "../state/scriptRoles";
-import { compactTimingLabel, formatAndList, timelineEventAction, timingLabel } from "./claimSummary";
+import { compactTimingLabel, formatAndList, timingLabel } from "./claimSummary";
 import { PlayerReports, SheetReports } from "./PuzzlePreview";
-import { deathEvent, EVENT_KINDS } from "./timelineEvents";
+import { deathEvent, EVENT_KINDS, timelineEventAction } from "./timelineEvents";
 import { seatPreview, useSeatGesture, type SeatGesture } from "./useSeatGesture";
 
 /** The time in which a second tap or click on a seat starts a rename. */

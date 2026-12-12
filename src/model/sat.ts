@@ -18,6 +18,8 @@ export type SatBackend = {
 /** The functions of the Kissat WebAssembly module. */
 type Kissat = {
   calledRun?: boolean;
+  onRuntimeInitialized?: () => void;
+  onAbort?: (reason: unknown) => void;
   _kissat_add(solver: number, literalOrZero: number): void;
   _kissat_init(): number;
   _kissat_release(solver: number): void;
@@ -49,20 +51,15 @@ function solveWith(kissat: Kissat, problem: SatProblem): SatResult {
   }
 }
 
-/** Waits until the WebAssembly module completes its start. */
-async function ready(kissat: Kissat): Promise<void> {
-  if (kissat.calledRun === true) return;
-  await new Promise((resolve) => {
-    setTimeout(resolve, 1);
-  });
-  await ready(kissat);
-}
-
 async function startKissat(): Promise<SatBackend> {
   const module = await import("../../vendor/kissat-js/kissat-emscripten");
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The vendor module has no types.
   const kissat = module.default as Kissat;
-  await ready(kissat);
+  if (!kissat.calledRun)
+    await new Promise<void>((resolve, reject) => {
+      kissat.onRuntimeInitialized = resolve;
+      kissat.onAbort = reject;
+    });
   return { solve: (problem) => Promise.resolve(solveWith(kissat, problem)) };
 }
 
@@ -70,8 +67,7 @@ let kissat: Promise<SatBackend> | undefined;
 
 /** Returns the Kissat backend. All callers share one WebAssembly module. */
 export function loadKissat(): Promise<SatBackend> {
-  kissat ??= startKissat();
-  return kissat;
+  return (kissat ??= startKissat());
 }
 
 /** Make sure that each clause in the supplied problem is true in the SAT witness. */

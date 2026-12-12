@@ -1,6 +1,6 @@
 import { type CharacterName, isCharacterName } from "../model/characters";
 import { isTiming, type Timing } from "../model/timing";
-import type { Field, Fields, Kind } from "./claimField";
+import type { Field, Fields, Kind, FieldValues } from "./claimField";
 import {
   type Claim,
   claimFields,
@@ -10,7 +10,6 @@ import {
   gainedFields,
   isClaimType,
   isRecord,
-  typeOf,
   type PuzzleConstraintDoc,
   type PuzzleDoc,
   TIMELINE_EVENT_TYPES,
@@ -57,8 +56,8 @@ function expectOption(value: unknown, options: readonly string[], path: string):
   const option = options.find((candidate) => candidate === value);
   if (option === undefined) {
     const key = path.slice(path.lastIndexOf(".") + 1);
-    const list = options.map((candidate) => `"${candidate}"`).join(" or ");
-    throw new ValidationError(`${key} must be ${list}`, path);
+    const allowed = options.map((candidate) => `"${candidate}"`).join(" or ");
+    throw new ValidationError(`${key} must be ${allowed}`, path);
   }
   return option;
 }
@@ -86,40 +85,43 @@ function rejectLegacyFields(input: FieldRecord, keys: readonly string[], path: s
   }
 }
 
-/** Returns the value of one field as the document type of the field kind. Each parser rejects a bad value. */
-const PARSERS: { readonly [K in Kind]: (field: Field<K>, value: unknown, path: string) => unknown } = {
-  player: (_field, value, path) => expectString(value, path),
-  players: (_field, value, path) => expectList(value, path, expectString),
-  pair: (_field, value, path) => expectList(value, path, expectString),
-  pairs: (_field, value, path) => expectList(value, path, expectPair),
-  // An old editor wrote an empty string for a role that the user did not select.
-  role: (field, value, path) => (value === "" && field.required !== true ? undefined : expectRole(value, path)),
-  roles: (_field, value, path) => expectList(value, path, expectRole),
-  guesses: (_field, value, path) =>
-    Object.fromEntries(
-      Object.entries(expectRecord(value, path)).map(([player, role]) => [
-        player,
-        expectRole(role, `${path}.${player}`),
-      ]),
-    ),
-  timing: (_field, value, path) => expectTiming(value, path),
-  timings: (_field, value, path) => expectList(value, path, expectTiming),
-  text: (_field, value, path) => expectString(value, path),
-  expression: (_field, value, path) => expectString(value, path),
-  expressions: (_field, value, path) => expectList(value, path, expectString),
-  number: (field, value, path) => expectInteger(value, field.min, path),
-  boolean: (_field, value, path) => expectBool(value, path),
-  enum: (field, value, path) => expectOption(value, field.options, path),
-  rows: (field, value, path) => expectList(value, path, (row, rowPath) => parseRecord(field.fields, row, rowPath)),
-  gained: (_field, value, path) => parseAbility(value, path, gainedFields),
-};
+type Parser<T> = (value: unknown, path: string) => T;
+
+function list<T>(parse: Parser<T>): Parser<T[]> {
+  return (value, path) => expectList(value, path, parse);
+}
+
+const PARSERS: { readonly [K in Kind]: (value: unknown, path: string, field: Field<K>) => FieldValues[K] | undefined } =
+  {
+    player: expectString,
+    players: list(expectString),
+    pair: list(expectString),
+    pairs: list(expectPair),
+    // An old editor stored an empty string for an optional role.
+    role: (value, path, field) => (value === "" && !field.required ? undefined : expectRole(value, path)),
+    roles: list(expectRole),
+    guesses: (value, path) =>
+      Object.fromEntries(
+        Object.entries(expectRecord(value, path)).map(([name, role]) => [name, expectRole(role, `${path}.${name}`)]),
+      ),
+    timing: expectTiming,
+    timings: list(expectTiming),
+    text: expectString,
+    expression: expectString,
+    expressions: list(expectString),
+    number: (value, path, field) => expectInteger(value, field.min, path),
+    boolean: expectBool,
+    enum: (value, path, field) => expectOption(value, field.options, path),
+    rows: (value, path, field) => expectList(value, path, (row, at) => parseRecord(field.fields, row, at)),
+    gained: (value, path) => parseAbility(value, path, gainedFields),
+  };
 
 const LIST_KINDS: ReadonlySet<Kind> = new Set(["players", "pair", "pairs", "roles", "timings", "expressions", "rows"]);
 
 function parseField<K extends Kind>(field: Field<K>, input: unknown, path: string): unknown {
   const value = input === undefined && field.required === true && LIST_KINDS.has(field.kind) ? [] : input;
   if (value === undefined && field.required !== true) return undefined;
-  const parsed = PARSERS[field.kind](field, value, path);
+  const parsed = PARSERS[field.kind](value, path, field);
   if (field.tooMany !== undefined && Array.isArray(parsed) && parsed.length > (field.max ?? 0))
     throw new ValidationError(field.tooMany, path);
   return parsed;
@@ -149,8 +151,11 @@ function parseAbility(input: unknown, path: string, fieldsOf: (record: FieldReco
   // These rules compare two fields. The claim spec gives rules for one field only.
   if (type === "Seamstress" && aligned !== undefined && Array.isArray(among) && among.length !== 2)
     throw new ValidationError("Seamstress 'among' must have exactly two players", `${path}.among`);
-  if (type === "Philosopher" && isRecord(gained) && claimRoleName(typeOf(gained)) !== role)
-    throw new ValidationError("The gained ability must be the chosen role", `${path}.gained.type`);
+  if (type === "Philosopher" && isRecord(gained)) {
+    const name = expectString(gained["type"], `${path}.gained.type`);
+    if (!isClaimType(name) || claimRoleName(name) !== role)
+      throw new ValidationError("The gained ability must be the chosen role", `${path}.gained.type`);
+  }
   return { type, ...fields };
 }
 
@@ -166,7 +171,7 @@ function parseConstraint(input: unknown, path: string): PuzzleConstraintDoc {
   return {
     expression: expectString(entry["expression"], `${path}.expression`),
     kind,
-    source: source === undefined ? undefined : expectString(source, `${path}.source`),
+    source: optional(source, `${path}.source`, expectString),
   };
 }
 
@@ -183,12 +188,12 @@ function parseTimelineEvent(input: unknown, path: string): TimelineEventDoc {
     timing: expectTiming(entry["timing"], `${path}.timing`),
     type,
     players: expectList(entry["players"], `${path}.players`, expectString),
-    caller: caller === undefined ? undefined : expectString(caller, `${path}.caller`),
-    sourceActedBeforeDeath: acted === undefined ? undefined : expectBool(acted, `${path}.sourceActedBeforeDeath`),
+    caller: optional(caller, `${path}.caller`, expectString),
+    sourceActedBeforeDeath: optional(acted, `${path}.sourceActedBeforeDeath`, expectBool),
   };
 }
 
-function optional<T>(value: unknown, path: string, parse: (value: unknown, path: string) => T): T | undefined {
+function optional<T>(value: unknown, path: string, parse: Parser<T>): T | undefined {
   return value === undefined ? undefined : parse(value, path);
 }
 
@@ -208,10 +213,8 @@ export function validatePuzzleDoc(input: unknown): PuzzleDoc {
     setup: optional(doc["setup"], "$.setup", parseSetup),
     uniqueCharacters: optional(doc["uniqueCharacters"], "$.uniqueCharacters", expectBool),
     noKillSinking: optional(doc["noKillSinking"], "$.noKillSinking", expectBool),
-    constraints: optional(doc["constraints"], "$.constraints", (value, path) =>
-      expectList(value, path, parseConstraint),
-    ),
-    timeline: optional(doc["timeline"], "$.timeline", (value, path) => expectList(value, path, parseTimelineEvent)),
+    constraints: optional(doc["constraints"], "$.constraints", list(parseConstraint)),
+    timeline: optional(doc["timeline"], "$.timeline", list(parseTimelineEvent)),
     claims: expectList(doc["claims"], "$.claims", parseClaim),
   };
 }

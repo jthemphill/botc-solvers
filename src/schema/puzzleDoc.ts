@@ -1,14 +1,12 @@
 import { CHARACTER_NAMES, type CharacterName, isCharacterName } from "../model/characters";
+import type { PuzzleSpec } from "../model/setup";
 import type { Timing } from "../model/timing";
-import type { Field, Fields, Kind } from "./claimField";
+import type { Field, Fields, FieldRecord, FieldValues, Kind } from "./claimField";
+export type { FieldRecord } from "./claimField";
 import { BARE_FIELDS, CLAIM_SPECS, SHARED_FIELDS } from "./claimSpec";
 
-export type PuzzleDoc = {
+export type PuzzleDoc = PuzzleSpec & {
   readonly title?: string;
-  readonly players: readonly string[];
-  readonly script: readonly CharacterName[];
-  readonly setup?: "standard" | "none" | "atheist";
-  readonly uniqueCharacters?: boolean;
   readonly noKillSinking?: boolean;
   readonly constraints?: readonly PuzzleConstraintDoc[];
   readonly timeline?: readonly TimelineEventDoc[];
@@ -47,32 +45,15 @@ export function isTimelineDeathEvent(event: TimelineEventDoc): boolean {
   return TIMELINE_DEATH_EVENT_TYPES.some((type) => type === event.type);
 }
 
-/** The value type of each field kind that does not depend on the properties of the field. */
-type SimpleValue = {
-  player: string;
-  players: readonly string[];
-  pair: readonly string[];
-  pairs: readonly (readonly [string, string])[];
-  role: CharacterName;
-  roles: readonly CharacterName[];
-  guesses: Readonly<Record<string, CharacterName>>;
-  timing: Timing;
-  timings: readonly Timing[];
-  text: string;
-  expression: string;
-  expressions: readonly string[];
-  number: number;
-  boolean: boolean;
-  gained: GainedAbilityDoc;
-};
-
 type Value<F> = F extends { kind: "enum"; options: readonly (infer Option)[] }
   ? Option
   : F extends { kind: "rows"; fields: infer Row }
     ? readonly Shape<Row>[]
-    : F extends { kind: infer K extends keyof SimpleValue }
-      ? SimpleValue[K]
-      : never;
+    : F extends { kind: "gained" }
+      ? GainedAbilityDoc
+      : F extends { kind: infer K extends Kind }
+        ? FieldValues[K]
+        : never;
 
 type RequiredKey<F> = { [K in keyof F]: F[K] extends { required: true } ? K : never }[keyof F];
 
@@ -89,22 +70,21 @@ const NO_BARE_CLAIM = ["Fortune Teller", "Village Idiot", "Fang Gu", "Lleech", "
 type BareClaimType = Exclude<CharacterName, StructuredClaimType | (typeof NO_BARE_CLAIM)[number]>;
 
 type Shared = Shape<typeof SHARED_FIELDS>;
-type ClaimMap = { [T in StructuredClaimType]: { readonly type: T } & Shared & Shape<(typeof CLAIM_SPECS)[T]> };
+type ClaimMap = { [T in StructuredClaimType]: Shape<(typeof CLAIM_SPECS)[T]> } & {
+  [T in BareClaimType]: Shape<typeof BARE_FIELDS>;
+};
 
-/** A claim of a type that has reports. */
-export type StructuredClaim<T extends StructuredClaimType = StructuredClaimType> = { [K in T]: ClaimMap[K] }[T];
-
-/** A claim is the reports of one player about one character. The claim spec gives the fields of each claim type. */
-export type Claim = StructuredClaim | ({ readonly type: BareClaimType } & Shared);
-export type ClaimOf<T extends Claim["type"]> = Extract<Claim, { type: T }>;
+/** The claim type selects the fields of its report. */
+export type ClaimOf<T extends keyof ClaimMap> = {
+  [K in T]: { readonly type: K } & Shared & ClaimMap[K];
+}[T];
+export type Claim = ClaimOf<keyof ClaimMap>;
+export type StructuredClaim<T extends StructuredClaimType = StructuredClaimType> = ClaimOf<T>;
 
 type WithoutName<C> = C extends unknown ? Omit<C, "name"> : never;
 
 /** A claim about the ability that a Philosopher gained. It uses the name of the Philosopher claim. */
 type GainedAbilityDoc = WithoutName<Claim>;
-
-/** A claim, a gained ability, or a row, as the code that walks the claim spec reads it. */
-export type FieldRecord = Readonly<Record<string, unknown>>;
 
 export function isRecord(value: unknown): value is FieldRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -177,15 +157,11 @@ export function gainedFields(gained: FieldRecord): Fields {
   return { ...GAINED_SHARED_FIELDS, ...reportFields(typeOf(gained)) };
 }
 
-const CLAIM_ROLE_NAMES: Readonly<Record<string, CharacterName>> = {
-  FortuneTeller: "Fortune Teller",
-  VillageIdiot: "Village Idiot",
-};
-
-/** Returns the character of a claim type. A Prodigy claim has no single character. */
-export function claimRoleName(type: string): CharacterName | undefined {
-  const role = CLAIM_ROLE_NAMES[type] ?? type;
-  return isCharacterName(role) ? role : undefined;
+/** A Prodigy claim can refer to either Prodigy. */
+export function claimRoleName(type: Claim["type"]): CharacterName | undefined {
+  if (type === "FortuneTeller") return "Fortune Teller";
+  if (type === "VillageIdiot") return "Village Idiot";
+  return type === "Prodigy" ? undefined : type;
 }
 
 /** Returns the structured claim type for a character, if the character has one. */
@@ -195,11 +171,11 @@ export function structuredClaimTypeForRole(role: CharacterName): StructuredClaim
 
 /** Returns the claim about the gained ability, with the name of the Philosopher. */
 export function gainedAbilityClaim(claim: ClaimOf<"Philosopher">): Claim | undefined {
-  return claim.gained === undefined ? undefined : claimFromRecord({ ...claim.gained, name: claim.name });
+  return claim.gained === undefined ? undefined : { ...claim.gained, name: claim.name };
 }
 
 /** The value of a required field that has no `empty` value. An absent value has no entry. */
-const REQUIRED_EMPTY: { readonly [K in Kind]?: unknown } = {
+const REQUIRED_EMPTY: Partial<FieldValues> = {
   player: "",
   players: [],
   pair: [],
@@ -221,7 +197,7 @@ export function emptyValue(field: Field): unknown {
 }
 
 /** Returns the list as the document stores it. An optional list that has no `empty` value is absent when empty. */
-export function listValue(field: Field, list: readonly unknown[]): unknown {
+export function listValue<T>(field: Field, list: readonly T[]): readonly T[] | undefined {
   return list.length === 0 && emptyValue(field) === undefined ? undefined : list;
 }
 

@@ -7,6 +7,14 @@ const baseDoc = {
 };
 
 describe("validatePuzzleDoc", () => {
+  test("preserves Golem nomination fields and rejects invalid outcomes", () => {
+    const claim = { type: "Golem", name: "A", target: "B", timing: "day_2", killed: false } as const;
+    const doc = { players: ["A", "B"], script: ["Golem"], claims: [claim] };
+    expect(validatePuzzleDoc(doc).claims).toEqual([claim]);
+    expect(() => validatePuzzleDoc({ ...doc, claims: [{ ...claim, killed: "no" }] })).toThrow();
+    expect(() => validatePuzzleDoc({ ...doc, claims: [{ ...claim, target: 2 }] })).toThrow();
+  });
+
   test("accepts one statement per Savant claim", () => {
     const doc = validatePuzzleDoc({
       ...baseDoc,

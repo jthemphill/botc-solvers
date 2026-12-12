@@ -1,7 +1,7 @@
 import { useEffect, useState, type Dispatch } from "react";
 import type { PuzzleDoc } from "../schema/puzzleDoc";
 import { SolverClient } from "../worker/client";
-import type { PuzzleAction } from "./puzzleDoc";
+import type { PuzzleAction, SolverUpdate } from "./puzzleDoc";
 
 const SOLVE_DEBOUNCE_MS = 250;
 
@@ -15,17 +15,13 @@ export function useSolver(doc: PuzzleDoc, limit: number, dispatch: Dispatch<Puzz
   useEffect(() => () => client.dispose(), [client]);
   useEffect(() => {
     if (doc.players.length === 0 || doc.script.length === 0) return undefined;
+    const publish = (solver: SolverUpdate) => dispatch({ type: "solve", doc, solver });
     const timer = setTimeout(() => {
-      dispatch({ type: "solve", status: "started", doc });
+      publish({ phase: "running" });
       void client.solve(doc, limit).then(
-        ({ worlds, summary }) => dispatch({ type: "solve", status: "succeeded", doc, worlds, summary }),
+        ({ worlds, summary }) => publish({ phase: "done", worlds, summary }),
         (error: unknown) =>
-          dispatch({
-            type: "solve",
-            status: "failed",
-            doc,
-            message: error instanceof Error ? error.message : String(error),
-          }),
+          publish({ phase: "failed", message: error instanceof Error ? error.message : String(error) }),
       );
     }, SOLVE_DEBOUNCE_MS);
     return () => {
