@@ -1,8 +1,11 @@
+import type { ClaimOf } from "../schema/puzzleDoc";
+import { characterTypeBeforeEvent } from "./doc";
+import { deathsBeforeInfo } from "./nightDeaths";
 import { compile } from "../dsl/compile";
 import { hasAbilityAt, isDemonAt, wakesAt } from "../model/abilities";
 import type { Bool, Game } from "../model/game";
 import { roleSoberAndHealthyAt } from "../model/health";
-import { fortuneTellerRedHerrings, malfunctionCountAt } from "../model/info";
+import { addInfoClaim, fortuneTellerRedHerrings, malfunctionCountAt } from "../model/info";
 import {
   chefCount,
   registeredEvilCount,
@@ -12,20 +15,12 @@ import {
   registersAsRole,
 } from "../model/registration";
 import { day, night, phaseOf, previousDayForNight, type Timing } from "../model/timing";
-import {
-  agrees,
-  report,
-  timingOf,
-  recordAbilityUse,
-  type ClaimContext,
-  type ClaimOf,
-  type Rules,
-} from "./claimContext";
+import { agrees, reportNight, report, timingOf, recordAbilityUse, type ClaimContext, type Rules } from "./claimContext";
 
 function roleAmong(game: Game, claim: ClaimOf<"Investigator" | "Washerwoman" | "Librarian">, ctx: ClaimContext): void {
   const { role } = claim;
   if (role === undefined) return;
-  const timing = timingOf(claim);
+  const timing = reportNight(claim);
   const learned = game.anyOf((claim.among ?? []).map((player) => registersAsRole(game, player, role, timing)));
   report(game, claim, ctx, { timing, learned });
 }
@@ -44,6 +39,13 @@ function seatsFrom(game: Game, player: string, direction: 1 | -1, players = game
     { length: count - 1 },
     (_, offset) => players[(index + direction * (offset + 1) + count) % count] ?? "",
   );
+}
+
+/** A player is dead at the start of this phase or dies before the report. */
+function deadAtInfo(game: Game, ctx: ClaimContext, timing: Timing): Map<string, Bool> {
+  const dead = deathsBeforeInfo(game, ctx.deaths, timing);
+  for (const player of ctx.facts.deadBefore(timing)) dead.set(player, game.constantBool(true));
+  return dead;
 }
 
 /** The Shugenja learns the direction of the nearest evil player. An equal distance permits each direction. */
@@ -113,7 +115,7 @@ export const REPORT_RULES: Rules = {
     for (const info of claim.info ?? []) {
       const expression = info.expression?.trim() ?? "";
       if (expression === "") continue;
-      report(game, claim, ctx, { timing: timingOf(claim, 0, info.timing), learned: compile(expression, game) });
+      report(game, claim, ctx, { timing: timingOf(claim, info.timing), learned: compile(expression, game) });
     }
   },
   Godfather(game, claim, ctx) {
@@ -122,12 +124,12 @@ export const REPORT_RULES: Rules = {
     const learned = game.allOf(
       game.rolesOfType("outsider").map((role) => agrees(game.roleInPlay(role), claimed.includes(role))),
     );
-    report(game, claim, ctx, { timing: timingOf(claim), learned });
+    report(game, claim, ctx, { timing: reportNight(claim), learned });
   },
   Grandmother(game, claim, ctx) {
     const { grandchild, role } = claim;
     if (grandchild === undefined || role === undefined) return;
-    const timing = timingOf(claim);
+    const timing = reportNight(claim);
     const learned = game.allOf([game.isGood(grandchild), registersAsRole(game, grandchild, role, timing)]);
     report(game, claim, ctx, { timing, learned });
   },
@@ -147,7 +149,7 @@ export const REPORT_RULES: Rules = {
   Washerwoman: roleAmong,
   Librarian(game, claim, ctx) {
     if (claim.role !== undefined) return roleAmong(game, claim, ctx);
-    const timing = timingOf(claim);
+    const timing = reportNight(claim);
     const outsiders = game.players.map((player) => registersAsCharacterType(game, player, "outsider", timing));
     return report(game, claim, ctx, { timing, learned: game.boolSumEquals(outsiders, 0) });
   },
@@ -159,8 +161,14 @@ export const REPORT_RULES: Rules = {
     report(game, claim, ctx, { timing, learned });
   },
   "Snake Charmer"(game, claim, ctx) {
-    for (const { player, demon, timing } of claim.checks)
-      report(game, claim, ctx, { timing, learned: agrees(isDemonAt(game, player, timing), demon) });
+    for (const { player, demon, timing } of claim.checks) {
+      // A check in a night with a death report uses the characters before the deaths.
+      const event = ctx.timeline?.find((e) => e.type === "nightDeath" && e.timing === timing);
+      if (event && game.rolesOfType("demon").length) {
+        const learned = agrees(characterTypeBeforeEvent(game, ctx, player, "demon", event), demon);
+        addInfoClaim(game, { player: claim.name, role: claim.type, timing, learned });
+      } else report(game, claim, ctx, { timing, learned: agrees(isDemonAt(game, player, timing), demon) });
+    }
   },
   Balloonist(game, claim, ctx) {
     const pairs = claim.differentCharacterTypePairs;
@@ -171,22 +179,22 @@ export const REPORT_RULES: Rules = {
         types.map((type) => game.allOf([game.hasCharacterType(left, type), game.hasCharacterType(right, type)])),
       );
     report(game, claim, ctx, {
-      timing: timingOf(claim),
+      timing: reportNight(claim),
       learned: game.allOf(pairs.map((pair) => sameType(pair).not())),
     });
   },
   Chef(game, claim, ctx) {
     if (claim.count === undefined) return;
-    const timing = timingOf(claim);
+    const timing = reportNight(claim);
     report(game, claim, ctx, { timing, learned: chefCount(game, claim.count, timing) });
   },
   Steward(game, claim, ctx) {
     if (claim.goodPlayer !== undefined)
-      report(game, claim, ctx, { timing: timingOf(claim), learned: game.isGood(claim.goodPlayer) });
+      report(game, claim, ctx, { timing: reportNight(claim), learned: game.isGood(claim.goodPlayer) });
   },
   Chambermaid(game, claim, ctx) {
     for (const [index, check] of (claim.checks ?? []).entries()) {
-      const timing = timingOf(claim, index, check.timing);
+      const timing = reportNight(claim, index + 1, check.timing);
       const wakes = [check.left, check.right].map((player) =>
         game.anyOf(
           game.script.map((role) =>
@@ -199,12 +207,15 @@ export const REPORT_RULES: Rules = {
   },
   Clockmaker(game, claim, ctx) {
     if (claim.distance !== undefined)
-      report(game, claim, ctx, { timing: timingOf(claim), learned: demonMinionDistance(game, claim.distance) });
+      report(game, claim, ctx, {
+        timing: reportNight(claim),
+        learned: demonMinionDistance(game, claim.distance),
+      });
   },
   Dreamer(game, claim, ctx) {
     const { player, roles } = claim;
     if (player === undefined || roles.length === 0) return;
-    const timing = timingOf(claim);
+    const timing = reportNight(claim);
     report(game, claim, ctx, {
       timing,
       learned: game.boolSumEquals(
@@ -218,19 +229,26 @@ export const REPORT_RULES: Rules = {
   Empath(game, claim, ctx) {
     const { count } = claim;
     if (count === undefined) return;
-    const timing = timingOf(claim);
-    const evilNeighbors = (neighbors: readonly string[]): Bool => registeredEvilCount(game, neighbors, count, timing);
-    // The Empath reads its nearest living neighbors. A death in the same night can change them.
-    const learned =
-      claim.timing === undefined
-        ? evilNeighbors(game.neighbors(claim.name))
-        : game.anyOf(
-            ctx
-              .lifeOptions(timing)
-              .map(({ dead, activeIf }) =>
-                game.allOf([activeIf, evilNeighbors(ctx.facts.neighbors(claim.name, dead))]),
-              ),
-          );
+    const timing = reportNight(claim);
+    if (claim.timing === undefined) {
+      const learned = registeredEvilCount(game, game.neighbors(claim.name), count, timing);
+      return report(game, claim, ctx, { timing, learned });
+    }
+    const dead = deadAtInfo(game, ctx, timing);
+    // On each side, a player is a neighbor if all closer players are dead.
+    const evilNeighbor = (direction: 1 | -1): Bool => {
+      let reached = game.constantBool(true);
+      const options: Bool[] = [];
+      for (const seat of seatsFrom(game, claim.name, direction)) {
+        const died = dead.get(seat);
+        const evil = registersAsEvil(game, seat, timing);
+        if (!died) return game.anyOf([...options, game.allOf([reached, evil])]);
+        options.push(game.allOf([reached, died.not(), evil]));
+        reached = game.allOf([reached, died]);
+      }
+      throw new Error("Empath claims need at least one living neighbor in each direction.");
+    };
+    const learned = game.boolSumEquals([evilNeighbor(-1), evilNeighbor(1)], count);
     report(game, claim, ctx, { timing, learned });
   },
   Flowergirl(game, claim, ctx) {
@@ -261,7 +279,7 @@ export const REPORT_RULES: Rules = {
   Juggler(game, claim, ctx) {
     const { correctCount } = claim;
     if (correctCount === undefined) return;
-    const timing = timingOf(claim);
+    const timing = reportNight(claim, 2);
     // The Juggler guesses on the day before it learns the count.
     const guessDay = day(Math.max(1, phaseOf(timing).round - 1));
     const correct = Object.entries(claim.guesses).map(([player, role]) =>
@@ -272,17 +290,17 @@ export const REPORT_RULES: Rules = {
   Shugenja(game, claim, ctx) {
     if (claim.evilDirection === undefined) return;
     const learned = nearestEvilDirection(game, claim.name, claim.evilDirection === "clockwise" ? 1 : -1);
-    report(game, claim, ctx, { timing: timingOf(claim), learned });
+    report(game, claim, ctx, { timing: reportNight(claim), learned });
   },
   Knight(game, claim, ctx) {
     const among = claim.noDemonAmong;
     if (among.length === 0) return;
     const learned = game.anyOf(among.map((player) => game.hasCharacterType(player, "demon"))).not();
-    report(game, claim, ctx, { timing: timingOf(claim), learned });
+    report(game, claim, ctx, { timing: reportNight(claim), learned });
   },
   VillageIdiot(game, claim, ctx) {
     for (const [index, check] of claim.checks.entries()) {
-      const timing = timingOf(claim, index, check.timing);
+      const timing = reportNight(claim, index + 1, check.timing);
       const learned = registersAsAlignment(game, check.player, check.good ? "good" : "evil", timing);
       report(game, claim, ctx, { timing, learned });
     }
@@ -297,7 +315,7 @@ export const REPORT_RULES: Rules = {
   Noble(game, claim, ctx) {
     const one = claim.oneEvilAmong ?? [];
     if (one.length === 0 && claim.evilCount === undefined) return;
-    const timing = timingOf(claim);
+    const timing = reportNight(claim);
     const learned =
       one.length > 0
         ? registeredEvilCount(game, one, 1, timing)
@@ -308,22 +326,16 @@ export const REPORT_RULES: Rules = {
     const { count } = claim;
     if (count === undefined) return;
     const timing = timingOf(claim);
-    // The Oracle counts the dead evil players. A death in the same night can change the count.
-    const counts = (evil: (players: readonly string[]) => Bool): Bool =>
-      game.anyOf(
-        ctx
-          .lifeOptions(timing)
-          .map(({ dead, activeIf }) => game.allOf([activeIf, evil(game.players.filter((player) => dead.has(player)))])),
+    const dead = [...deadAtInfo(game, ctx, timing)];
+    const counts = (evil: (player: string) => Bool) =>
+      game.boolSumEquals(
+        dead.map(([player, died]) => game.allOf([died, evil(player)])),
+        count,
       );
     report(game, claim, ctx, {
       timing,
-      learned: counts((players) => registeredEvilCount(game, players, count, night(1))),
-      malfunctionLearned: counts((players) =>
-        game.boolSumEquals(
-          players.map((player) => game.isEvil(player)),
-          count,
-        ),
-      ),
+      learned: counts((player) => registersAsEvil(game, player, night(1))),
+      malfunctionLearned: counts((player) => game.isEvil(player)),
     });
   },
   Savant(game, claim, ctx) {

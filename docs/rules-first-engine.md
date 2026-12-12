@@ -80,8 +80,13 @@ The remaining coverage gaps include:
 
 These are reported limitations, not exceptions to the rules-first acceptance criterion. Expand the tested scope one source-backed vertical slice at a time.
 
+Golem claims record a public nomination target, day, and optional death outcome. Deaths also appear in the timeline. Existing nomination deaths populate bare Golem claims when a document loads. The builder combines duplicate reports of one event, checks the nominator's life and ability, applies Demon registration and the modeled death protections, and prevents another nomination while the Golem ability is active. A missing outcome stays unknown. Evil players can bluff a nomination without acquiring the Golem ability.
+
+Golem support uses the existing phase-level life and protection model. It does not generate unreported nominations or resolve their order within a day, and it does not implement ability reset after losing and regaining Golem. These limits prevent treating satisfiable results as fully verified game histories.
+
 ## Rule sources consulted
 
+- [Golem, revision 2912](https://wiki.bloodontheclocktower.com/index.php?title=Golem&oldid=2912)
 - [Pit-Hag, revision 2998](https://wiki.bloodontheclocktower.com/index.php?title=Pit-Hag&oldid=2998)
 - [Shabaloth, revision 1790](https://wiki.bloodontheclocktower.com/index.php?title=Shabaloth&oldid=1790)
 - [Hermit, revision 2805](https://wiki.bloodontheclocktower.com/index.php?title=Hermit&oldid=2805): intrinsic Drunk belief preserves other Outsider abilities; external impairment still matters.

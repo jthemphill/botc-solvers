@@ -1,4 +1,4 @@
-import { enforceAbilityUseLimit } from "../model/abilities";
+import { withGolemNominations } from "../schema/claimEvents";
 import { TimelineFacts } from "./timeline";
 import { applyBarberSwaps } from "./barber";
 import { applyNightwatchmanActions } from "./nightwatchman";
@@ -10,7 +10,7 @@ import { type SatBackend } from "../model/sat";
 import { buildPuzzleModel } from "../model/setup";
 import { type PuzzleDoc } from "../schema/puzzleDoc";
 import { compile } from "../dsl/compile";
-import { applyClaim } from "./claims";
+import { applyClaims } from "./claims";
 import type { BuildDoc } from "./doc";
 import { deathsBeforeInfo, type NightDeaths } from "./nightDeaths";
 import {
@@ -41,13 +41,12 @@ import {
   applyCharacterActions,
   applyEvilTwinKnowledgeClaims,
   applyGoonClaimConvention,
-  applySnakeCharmerChecksBeforeDeaths,
   applyWidowCallClaims,
   type Madness,
 } from "./claimRules";
 import { applyResurrectionConstraints, applyRiotTransformations, applyTimelineConstraints } from "./timelineRules";
 import { applyFinalDemonPathConstraint } from "./demonPath";
-import { applyNightDeathSourceConstraints, infoLifeOptions } from "./nightDeathRules";
+import { applyNightDeathSourceConstraints } from "./nightDeathRules";
 
 /** Applies the rules of the night kills. An Atheist game does not use them. */
 function applyNightRules(game: Game, doc: BuildDoc, goon: GoonRule): NightDeaths {
@@ -83,30 +82,14 @@ function applyStatusRules(game: Game, doc: BuildDoc, { deaths, goon, madness }: 
   registerDemonChoices(game, doc, deaths, goon.inPlay);
 }
 
-function applyClaims(game: Game, doc: BuildDoc, deaths: NightDeaths): void {
-  for (const claim of applySnakeCharmerChecksBeforeDeaths(game, doc))
-    applyClaim(game, claim, {
-      facts: doc.facts,
-      lifeOptions: (timing) => infoLifeOptions(game, doc, timing, deaths),
-      ignoreReports: doc.setup === "atheist",
-      // A Mutant that is alive at the last phase claims a Townsfolk character. A dead Mutant claims the Mutant.
-      mutantBluff: doc.facts.finalLiving.includes(claim.name),
-      infoOnly: claim.gainedByPhilosopher !== undefined,
-    });
-  // Each claim of an Assassin kill is one use of the ability.
-  enforceAbilityUseLimit(game, "Assassin", 1);
-}
-
 /** Makes the game of a puzzle: the setup, the reported events, and the claims of the players. */
 export function buildFromDoc(input: PuzzleDoc, backend: SatBackend): Game {
   // A repeated claim adds no fact.
   const claims = [...new Map(input.claims.map((claim) => [JSON.stringify(claim), claim])).values()];
-  const facts = new TimelineFacts({ ...input, claims });
-  const doc: BuildDoc = { ...input, claims: expandPhilosopherClaims(claims), facts };
+  const puzzle = withGolemNominations({ ...input, claims });
+  const doc: BuildDoc = { ...puzzle, claims: expandPhilosopherClaims(puzzle.claims), facts: new TimelineFacts(puzzle) };
   const atheist = doc.setup === "atheist";
-  const setup = doc.setup === undefined || doc.setup === "standard" ? "standard" : false;
-  const { players, script, uniqueCharacters } = doc;
-  const game = buildPuzzleModel({ players, script, uniqueCharacters, setup }, backend);
+  const game = buildPuzzleModel(doc, backend);
   applyLleechHost(game, doc);
   for (const { expression } of doc.constraints ?? [])
     if (expression.trim() !== "") game.addTruth(compile(expression, game));

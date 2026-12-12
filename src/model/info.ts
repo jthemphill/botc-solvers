@@ -2,7 +2,7 @@ import { CHARACTERS, alignmentOf, type Alignment, type CharacterName } from "./c
 import type { Bool, Game } from "./game";
 import { previousDayForNight, timingOrder, type Timing } from "./timing";
 import { hasAbilityAt } from "./abilities";
-import { drunkCharacters, isDroisonedAt, noDashiiPoisonedAt, roleSoberAndHealthyAt, soberAndHealthy } from "./health";
+import { drunkCharacters, roleSoberAndHealthyAt, soberAndHealthy } from "./health";
 
 export type RoleClaim = {
   readonly player: string;
@@ -84,20 +84,16 @@ export function addInfoClaim(game: Game, claim: InfoClaim): void {
     game.has("Vortox") && CHARACTERS[role].type === "townsfolk" && role !== "Snake Charmer"
       ? roleSoberAndHealthyAt(game, "Vortox", timing)
       : game.constantBool(false);
+  const healthy = soberAndHealthy(game, player, timing);
   const falseInfo = (claim.malfunctionLearned ?? learned).not();
   // A Mathematician counts the Drunk that uses the ability of the character that it sees.
-  const drunkWithClaimedAbility = game.has("Mathematician") ? game.actualIs(player, "Drunk") : game.constantBool(false);
+  const drunk = game.has("Mathematician") ? game.actualIs(player, "Drunk") : game.constantBool(false);
+  const affected = game.allOf([working, game.anyOf([healthy.not(), learned, vortox])]);
   game.add(
     ["malfunction", timing, player],
-    game.anyOf([
-      game.allOf([working, isDroisonedAt(game, player, timing), falseInfo]),
-      game.allOf([working, noDashiiPoisonedAt(game, player, timing), falseInfo]),
-      game.allOf([...honest, drunkWithClaimedAbility, falseInfo]),
-      game.allOf([working, learned, falseInfo]),
-      game.allOf([working, vortox, falseInfo]),
-    ]),
+    game.allOf([falseInfo, game.anyOf([affected, game.allOf([...honest, drunk])])]),
   );
-  game.addImplication(game.allOf([working, soberAndHealthy(game, player, timing), vortox.not()]), learned);
+  game.addImplication(game.allOf([working, healthy, vortox.not()]), learned);
   game.addImplication(game.allOf([working, vortox]), claim.vortoxFalse ?? learned.not());
 }
 
@@ -112,7 +108,7 @@ function infoMalfunctions(game: Game, timing: Timing, observer: string): Bool[] 
 
 /** Is true when exactly `count` players had an ability malfunction since the last dawn. */
 export function malfunctionCountAt(game: Game, timing: Timing, count: number, observer = ""): Bool {
-  return game.defer(["malfunctionCount", timing, String(count), observer], () =>
+  return game.defer(["malfunctionCount", timing, count, observer], () =>
     game.boolSumEquals(infoMalfunctions(game, timing, observer), count),
   );
 }

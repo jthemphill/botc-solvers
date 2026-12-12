@@ -25,6 +25,11 @@
     "no-fallthrough": "error",
     "no-console": "error",
     "no-warning-comments": "error",
+    "no-useless-return": "error",
+    "no-useless-assignment": "error",
+    "no-unneeded-ternary": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "typescript/unified-signatures": "error",
 
     "typescript/no-explicit-any": "error",
     "typescript/no-non-null-assertion": "error",
@@ -39,7 +44,11 @@
     "typescript/no-unnecessary-type-arguments": "error",
     "typescript/switch-exhaustiveness-check": [
       "error",
-      { "considerDefaultExhaustiveForUnions": false, "requireDefaultForNonUnion": true }
+      {
+        "allowDefaultCaseForExhaustiveSwitch": false,
+        "considerDefaultExhaustiveForUnions": false,
+        "requireDefaultForNonUnion": true
+      }
     ],
     "typescript/no-floating-promises": "error",
     "typescript/no-misused-promises": "error",
@@ -77,15 +86,23 @@
   },
   "overrides": [
     {
-      "files": ["src/model/**", "src/dsl/**"],
+      "files": ["src/model/**", "src/dsl/**", "src/builders/**", "src/schema/**"],
+      "excludeFiles": ["src/builders/**/*.test.ts", "src/schema/**/*.test.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "group": ["**/examples/**", "**/components/**", "**/state/**"],
-                "message": "The engine and the DSL must not import examples, fixtures, or UI code."
+                "group": [
+                  "**/examples/**",
+                  "**/components/**",
+                  "**/state/**",
+                  "**/worker/**",
+                  "**/*.solutions.json",
+                  "**/tests/**"
+                ],
+                "message": "Keep rules and document types independent of examples, fixtures, workers and UI code. Pass input through PuzzleDoc."
               }
             ]
           }

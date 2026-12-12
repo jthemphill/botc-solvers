@@ -49,7 +49,7 @@ export function poisoned(game: Game, player: string, timing: Timing): Bool {
 }
 
 export function drunk(game: Game, player: string, timing: Timing): Bool {
-  return game.defer(["isDrunk", timing, player], () => game.anyOf(game.sources(["drunk", timing, player])));
+  return game.anySource(["drunk", timing, player]);
 }
 
 /** Fixes the poison of a player at one time. A test uses this function to set a state directly. */
@@ -59,7 +59,7 @@ export function fixPoisoned(game: Game, player: string, value: boolean, timing: 
 }
 
 export function globalDrunk(game: Game, player: string): Bool {
-  return game.defer(["isGlobalDrunk", player], () => game.anyOf(game.sources(["globalDrunk", player])));
+  return game.anySource(["globalDrunk", player]);
 }
 
 /** The Drunk has no ability. The Hermit has the Drunk ability while the script has the Drunk. */
@@ -68,29 +68,19 @@ export function drunkCharacters(game: Game): CharacterName[] {
 }
 
 /** Is true when the player is drunk or poisoned at this time. The No Dashii poison is not included. */
-export function isDroisonedAt(game: Game, player: string, timing: Timing): Bool {
+export function isDroisonedAt(game: Game, player: string, timing: Timing, before = false): Bool {
   return game.anyOf([
     poisoned(game, player, timing),
     drunk(game, player, timing),
     globalDrunk(game, player),
-    ...drunkCharacters(game).map((role) => game.characterAt(player, role, timing)),
+    ...drunkCharacters(game).map((role) => game.characterAt(player, role, timing, before)),
   ]);
 }
 
-export function soberAndHealthy(game: Game, player: string, timing: Timing): Bool {
-  return game.anyOf([isDroisonedAt(game, player, timing), noDashiiPoisonedAt(game, player, timing)]).not();
-}
-
-/** Is true when the player is sober and healthy immediately before the character changes of this time. */
-export function soberAndHealthyBeforeCharacterChange(game: Game, player: string, timing: Timing): Bool {
+/** Set `before` to check the player before the character changes of this phase. */
+export function soberAndHealthy(game: Game, player: string, timing: Timing, before = false): Bool {
   return game
-    .anyOf([
-      poisoned(game, player, timing),
-      drunk(game, player, timing),
-      globalDrunk(game, player),
-      noDashiiPoisonedAt(game, player, timing, true),
-      ...drunkCharacters(game).map((role) => game.characterBefore(player, role, timing)),
-    ])
+    .anyOf([isDroisonedAt(game, player, timing, before), noDashiiPoisonedAt(game, player, timing, before)])
     .not();
 }
 
@@ -107,7 +97,7 @@ export function soberAndHealthyBeforeOwn(
   const excluded = new Set(own.sources.map((source) => Math.abs(source.id)));
   const others = (kind: "poison" | "drunk", sources: readonly Bool[]): readonly Bool[] =>
     kind === own.kind ? sources.filter((source) => !excluded.has(Math.abs(source.id))) : sources;
-  return game.defer(["healthyBeforeOwn", timing, player, own.kind, ...[...excluded].map(String)], () =>
+  return game.defer(["healthyBeforeOwn", timing, player, own.kind, ...excluded], () =>
     game
       .anyOf([
         ...others("poison", poisonSources(game, player, timing)),

@@ -84,44 +84,37 @@ function innkeeperProtectionAt(game: Game, doc: BuildDoc, player: string, timing
   );
 }
 
-/** Is true when an ability prevents the death of the player at night. */
-export function deathProtectionAt(game: Game, doc: BuildDoc, player: string, timing: Timing): Bool {
-  return game.anyOf([
+/** A reported attack uses the Fool protection if no other ability saves the player. */
+export function deathProtectionAt(game: Game, doc: BuildDoc, player: string, timing: Timing, attack?: Bool): Bool {
+  const fool = foolProtectsAt(game, player, timing);
+  const others = game.anyOf([
     teaLadyProtectsAt(game, doc, player, timing),
-    foolProtectsAt(game, player, timing),
     healthyHolder(game, player, "Sailor", timing),
     innkeeperProtectionAt(game, doc, player, timing),
   ]);
+  if (attack && game.has("Fool"))
+    game.addAbilityEvent({
+      kind: "use",
+      player,
+      role: "Fool",
+      timing,
+      active: game.allOf([attack, fool, others.not()]),
+    });
+  return game.anyOf([fool, others]);
 }
 
-/** Is true when an ability lets the player survive an execution. */
-export function executionSurvivalAt(
-  game: Game,
-  doc: BuildDoc,
-  player: string,
-  timing: Timing,
-  foolProtection: Bool = foolProtectsAt(game, player, timing),
-): Bool {
-  return game.anyOf([
+/** A Pacifist can save the player. Other protection prevents use of the Fool ability. */
+export function executionSurvivalAt(game: Game, doc: BuildDoc, player: string, timing: Timing): Bool {
+  const protectedByOthers = game.anyOf([
     teaLadyProtectsAt(game, doc, player, timing),
-    foolProtection,
     healthyHolder(game, player, "Sailor", timing),
-    pacifistProtectsAt(game, doc, player, timing),
     devilsAdvocateProtectsAt(game, doc, player, timing),
   ]);
-}
-
-/** The Fool uses its one protection only when no other ability saves the Fool from the execution. */
-export function registerFoolExecutionProtection(game: Game, doc: BuildDoc, player: string, timing: Timing): Bool {
-  if (!game.has("Fool")) return game.constantBool(false);
+  const saved = game.anyOf([protectedByOthers, pacifistProtectsAt(game, doc, player, timing)]);
+  if (!game.has("Fool")) return saved;
   const used = game.newBool();
   game.addImplication(used, foolProtectsAt(game, player, timing));
-  const others = [
-    teaLadyProtectsAt(game, doc, player, timing),
-    healthyHolder(game, player, "Sailor", timing),
-    devilsAdvocateProtectsAt(game, doc, player, timing),
-  ];
-  game.addImplication(used, game.anyOf(others).not());
+  game.addImplication(used, protectedByOthers.not());
   game.addAbilityEvent({ kind: "use", player, role: "Fool", timing, active: used });
-  return used;
+  return game.anyOf([saved, used]);
 }

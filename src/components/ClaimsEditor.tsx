@@ -5,7 +5,6 @@ import { BLOCK_KINDS, type Field, type Fields, type Kind } from "../schema/claim
 import { SHARED_FIELDS } from "../schema/claimSpec";
 import {
   type Claim,
-  claimFromRecord,
   claimRoleName,
   emptyRecord,
   emptyValue,
@@ -33,7 +32,6 @@ import {
   PlayerSelect,
   RoleList,
   RoleSelect,
-  strings,
   TextInput,
   TimingSelect,
 } from "./ClaimControls";
@@ -41,8 +39,10 @@ import { RoleTypeahead, sortedRoleNames } from "./RolePicker";
 
 export { makeEmptyClaim } from "../schema/puzzleDoc";
 
-const CLAIM_TYPES = [...SUPPORTED_CLAIM_TYPES];
-const CLAIM_ROLE_OPTIONS = sortedRoleNames(CLAIM_TYPES.map((type) => claimRoleName(type) ?? type));
+const CLAIMS = new Map<string, Claim["type"]>(
+  [...SUPPORTED_CLAIM_TYPES].map((type) => [claimRoleName(type) ?? type, type]),
+);
+const CLAIM_ROLE_OPTIONS = [...CLAIMS.keys()];
 
 export function ClaimTypeahead({
   ariaLabel = "Claim type",
@@ -57,81 +57,13 @@ export function ClaimTypeahead({
     <RoleTypeahead
       value={value === undefined ? undefined : (claimRoleName(value) ?? value)}
       onChange={(role) => {
-        const type = CLAIM_TYPES.find((candidate) => (claimRoleName(candidate) ?? candidate) === role);
+        const type = CLAIMS.get(role);
         if (type !== undefined) onChange(type);
       }}
       options={CLAIM_ROLE_OPTIONS}
       ariaLabel={ariaLabel}
       placeholder="Choose character…"
     />
-  );
-}
-
-function PairRows({ value, onChange, context }: ControlProps<"pairs">) {
-  const pairs = listOf(value).map(strings);
-  const [first = "", second = ""] = context.doc.players;
-  const set = (index: number, pair: readonly unknown[]) => onChange(pairs.map((old, i) => (i === index ? pair : old)));
-  return (
-    <>
-      {positioned(pairs).map(({ key, index, entry: [left = "", right = ""] }) => (
-        <div key={key} className="row">
-          <PlayerSelect
-            field={{ kind: "player", required: true }}
-            value={left}
-            onChange={(player) => set(index, [player, right])}
-            context={context}
-          />
-          <span>→</span>
-          <PlayerSelect
-            field={{ kind: "player", aria: "→", required: true }}
-            value={right}
-            onChange={(player) => set(index, [left, player])}
-            context={context}
-          />
-          <button type="button" onClick={() => onChange(pairs.filter((_, i) => i !== index))}>
-            ×
-          </button>
-        </div>
-      ))}
-      <button type="button" onClick={() => onChange([...pairs, [first, second]])}>
-        + Add pair
-      </button>
-    </>
-  );
-}
-
-/** Shows a list of timings or of expressions. Each entry has the control of `entry`. */
-function EntryList({
-  field,
-  value,
-  onChange,
-  context,
-  entry,
-  fresh,
-}: ControlProps<"timings" | "expressions"> & { readonly entry: Field; readonly fresh: (count: number) => unknown }) {
-  const entries = listOf(value);
-  const set = (next: readonly unknown[]) => onChange(listValue(field, next));
-  return (
-    <>
-      {positioned(entries).map(({ key, index, entry: current }) => (
-        <div className="field-grid" key={key}>
-          <span>{entry.label}</span>
-          <FieldControl
-            field={entry}
-            value={current}
-            onChange={(next) => set(entries.map((old, i) => (i === index ? next : old)))}
-            context={context}
-          />
-          <span />
-          <button type="button" onClick={() => set(entries.filter((_, i) => i !== index))}>
-            Remove {field.item}
-          </button>
-        </div>
-      ))}
-      <button type="button" onClick={() => set([...entries, fresh(entries.length)])}>
-        + Add {field.item}
-      </button>
-    </>
   );
 }
 
@@ -150,40 +82,61 @@ function newRowValue(field: Field, fields: Fields, count: number, { doc, claim }
   return doc.players[required.indexOf(field)] ?? "";
 }
 
-function Rows({ field, value, onChange, context }: ControlProps<"rows">) {
-  const stored = listOf(value).filter(isRecord);
-  // A list without row buttons always shows the rows of a new claim.
-  const rows = stored.length === 0 && field.item === undefined ? listOf(field.empty).filter(isRecord) : stored;
-  const set = (next: readonly FieldRecord[]) => onChange(listValue(field, next));
-  const add = () => {
-    const entries = Object.entries(field.fields).map(([key, entry]): [string, unknown] => [
-      key,
-      newRowValue(entry, field.fields, rows.length, context),
-    ]);
-    set([...rows, Object.fromEntries(entries)]);
-  };
+type ListField = Field<"rows" | "timings" | "expressions" | "pairs">;
+
+/** Each list uses the same add, replace and remove operations. */
+function newEntry(field: ListField, context: Context, count: number): unknown {
+  if (field.kind === "pairs") {
+    const [first = "", second = ""] = context.doc.players;
+    return [first, second];
+  }
+  if (field.kind === "timings") return `night_${count + 1}`;
+  if (field.kind === "expressions") return "";
+  return Object.fromEntries(
+    Object.entries(field.fields).map(([key, entry]) => [key, newRowValue(entry, field.fields, count, context)]),
+  );
+}
+
+function ListEntry({ field, value, onChange, context }: ControlProps<ListField["kind"]>) {
+  if (field.kind === "rows")
+    return isRecord(value) && <FieldRows fields={field.fields} record={value} onChange={onChange} context={context} />;
+  if (field.kind === "pairs")
+    return <PairSelects field={{ kind: "pair", second: "→" }} value={value} onChange={onChange} context={context} />;
+  const kind = field.kind === "timings" ? "timing" : "expression";
   return (
     <>
-      {field.label !== undefined && <strong>{field.label}</strong>}
+      <span>{field.label}</span>
+      <FieldControl field={{ kind, label: field.label }} value={value} onChange={onChange} context={context} />
+    </>
+  );
+}
+
+function EntryList({ field, value, onChange, context }: ControlProps<ListField["kind"]>) {
+  const pair = field.kind === "pairs";
+  const item = pair ? "pair" : field.item;
+  const add = "add" in field ? field.add : item;
+  const stored = listOf(value);
+  const rows = stored.length || item ? stored : listOf(field.empty);
+  const set = (next: readonly unknown[]) => onChange(listValue(field, next));
+  return (
+    <>
+      {field.kind === "rows" && field.label && <strong>{field.label}</strong>}
       {positioned(rows).map(({ key, index, entry }) => (
-        <div className="field-grid" key={key}>
-          <FieldRows
-            fields={field.fields}
-            record={entry}
-            onChange={(row) => set(rows.map((old, i) => (i === index ? row : old)))}
-            context={context}
-          />
-          {field.item !== undefined && <span />}
-          {field.item !== undefined && (
-            <button type="button" onClick={() => set(rows.filter((_, i) => i !== index))}>
-              Remove {field.item}
-            </button>
+        <div className={pair ? "row" : "field-grid"} key={key}>
+          <ListEntry field={field} value={entry} context={context} onChange={(next) => set(rows.with(index, next))} />
+          {item && (
+            <>
+              {!pair && <span />}
+              <button type="button" onClick={() => set(rows.toSpliced(index, 1))}>
+                {pair ? "×" : `Remove ${item}`}
+              </button>
+            </>
           )}
         </div>
       ))}
-      {field.item !== undefined && rows.length < (field.max ?? Infinity) && (
-        <button type="button" onClick={add}>
-          + Add {field.add ?? field.item}
+      {item && rows.length < (field.max ?? Infinity) && (
+        <button type="button" onClick={() => set([...rows, newEntry(field, context, rows.length)])}>
+          + Add {add}
         </button>
       )}
     </>
@@ -225,27 +178,19 @@ const CONTROLS: { readonly [K in Kind]: (props: ControlProps<K>) => ReactNode } 
   player: PlayerSelect,
   players: PlayerChecks,
   pair: PairSelects,
-  pairs: PairRows,
+  pairs: EntryList,
   role: RoleSelect,
   roles: RoleList,
   guesses: GuessRows,
   timing: TimingSelect,
-  timings: (props) => (
-    <EntryList
-      {...props}
-      entry={{ kind: "timing", label: props.field.label }}
-      fresh={(count) => `night_${count + 1}`}
-    />
-  ),
+  timings: EntryList,
   text: TextInput,
   expression: ExpressionInput,
-  expressions: (props) => (
-    <EntryList {...props} entry={{ kind: "expression", label: props.field.label }} fresh={() => ""} />
-  ),
+  expressions: EntryList,
   number: NumberInput,
   boolean: BooleanControl,
   enum: EnumSelect,
-  rows: Rows,
+  rows: EntryList,
   gained: GainedAbility,
 };
 
@@ -254,15 +199,15 @@ function FieldControl<K extends Kind>(props: ControlProps<K>): ReactNode {
 }
 
 /** Shows each field that has a label or that is a block, as children of a field grid. */
-function FieldRows({
+function FieldRows<R extends FieldRecord>({
   fields,
   record,
   onChange,
   context,
 }: {
   readonly fields: Fields;
-  readonly record: FieldRecord;
-  readonly onChange: (record: FieldRecord) => void;
+  readonly record: R;
+  readonly onChange: (record: R) => void;
   readonly context: Context;
 }) {
   return Object.entries(fields).map(([key, field]) => {
@@ -311,8 +256,7 @@ export function ClaimBody({
   readonly claim: Claim;
   readonly onChange: (claim: Claim) => void;
 }) {
-  const change = (record: FieldRecord) => {
-    const next = claimFromRecord(record);
+  const change = (next: Claim) => {
     // The gained ability belongs to the chosen role. A new role removes it.
     const stale = next.type === "Philosopher" && claim.type === "Philosopher" && next.role !== claim.role;
     onChange(stale ? { ...next, gained: undefined } : next);

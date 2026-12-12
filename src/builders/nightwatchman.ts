@@ -56,7 +56,7 @@ type Reports = { readonly game: Game; readonly signals: Signals; readonly honest
 function requireGainBeforeUse({ game, honest }: Reports, claim: NightwatchmanClaim, timing: Timing): void {
   const gained = claim.gainedByPhilosopher;
   if (gained === undefined) return;
-  const inOrder = timingOrder(timing) >= timingOrder(gained.timing ?? night(1));
+  const inOrder = timingOrder(timing) >= timingOrder(gained);
   const philosopher = game.allOf([honest(claim.name), game.actualIs(claim.name, "Philosopher")]);
   game.addImplication(philosopher, game.constantBool(inOrder));
 }

@@ -8,68 +8,43 @@ export type SolverWorker = {
   terminate(): void;
 };
 
-/**
- * The WASM solver uses one synchronous call in the worker.
- * To stop a request, stop its worker.
- * Use a new worker for the next request.
- */
+/** Reuse an idle worker. Stop the worker to cancel a synchronous WASM call. */
 export class SolverClient {
-  private worker: SolverWorker | undefined;
-  private pending: { id: number; resolve: (result: Solved) => void; reject: (error: Error) => void } | undefined;
+  private worker?: SolverWorker;
+  private pending?: { id: number; reject: (error: unknown) => void };
   private counter = 0;
-  constructor(
-    private readonly createWorker: () => SolverWorker,
-    private readonly busy?: (value: boolean) => void,
-  ) {}
+  constructor(private readonly createWorker: () => SolverWorker) {}
 
   cancel(): void {
-    const pending = this.pending;
-    this.pending = undefined;
-    if (pending) {
-      this.worker?.terminate();
-      this.worker = undefined;
-      pending.reject(new DOMException("The solve was superseded.", "AbortError"));
-      this.busy?.(false);
-    }
+    if (this.pending) this.dispose();
   }
-  dispose(): void {
-    this.cancel();
+
+  dispose(error: unknown = new DOMException("The solve was superseded.", "AbortError")): void {
     this.worker?.terminate();
     this.worker = undefined;
+    this.pending?.reject(error);
+    this.pending = undefined;
   }
+
   async solve(doc: PuzzleDoc, limit?: number): Promise<Solved> {
     this.cancel();
-    this.worker ??= this.createWorker();
-    const worker = this.worker;
+    const worker = (this.worker ??= this.createWorker());
     const id = ++this.counter;
-    this.busy?.(true);
     return new Promise((resolve, reject) => {
-      this.pending = { id, resolve, reject };
+      this.pending = { id, reject };
       worker.onmessage = ({ data }) => {
-        if (worker !== this.worker || this.pending?.id !== data.id) return;
-        const pending = this.pending;
+        if (this.pending?.id !== data.id || worker !== this.worker) return;
         this.pending = undefined;
-        this.busy?.(false);
-        if (data.type === "solved") pending.resolve(data);
-        else pending.reject(new Error(data.message));
+        if (data.type === "solved") resolve(data);
+        else reject(new Error(data.message));
       };
-      worker.onerror = (event) => {
-        if (worker !== this.worker || this.pending?.id !== id) return;
-        const pending = this.pending;
-        this.pending = undefined;
-        this.busy?.(false);
-        worker.terminate();
-        this.worker = undefined;
-        pending.reject(new Error(event.message || "Solver worker failed."));
+      worker.onerror = ({ message }) => {
+        if (worker === this.worker) this.dispose(new Error(message || "Solver worker failed."));
       };
       try {
         worker.postMessage({ type: "solve", id, doc, limit });
       } catch (error) {
-        this.pending = undefined;
-        this.busy?.(false);
-        worker.terminate();
-        this.worker = undefined;
-        reject(error);
+        this.dispose(error);
       }
     });
   }

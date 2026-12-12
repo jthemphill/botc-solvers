@@ -11,7 +11,10 @@ export type CharacterChange = {
 export type TraceWitness = {
   readonly initial: Readonly<Record<string, CharacterName>>;
   readonly transitions: readonly CharacterChange[];
-  readonly snapshots: readonly { readonly timing: Timing; readonly characters: Readonly<Record<string, string>> }[];
+  readonly snapshots: readonly {
+    readonly timing: Timing;
+    readonly characters: Readonly<Record<string, CharacterName>>;
+  }[];
 };
 
 export type ChoiceWitness = {
@@ -28,65 +31,45 @@ export type ChoiceWitness = {
 type WorldFields = {
   readonly actual: ReadonlyMap<string, CharacterName>;
   readonly apparent: ReadonlyMap<string, CharacterName>;
-  readonly poisonedByTiming: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly poisonedByTiming: ReadonlyMap<Timing, ReadonlySet<string>>;
   /** The players that are drunk for the full game. */
   readonly drunk: ReadonlySet<string>;
-  readonly drunkByTiming: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly drunkByTiming: ReadonlyMap<Timing, ReadonlySet<string>>;
   readonly trace: TraceWitness;
   readonly actions: readonly ChoiceWitness[];
 };
 
-/** One solution: the initial characters and the hidden events that agree with the puzzle. */
-export class World implements WorldFields {
-  readonly actual: WorldFields["actual"];
-  readonly apparent: WorldFields["apparent"];
-  readonly poisonedByTiming: WorldFields["poisonedByTiming"];
-  readonly drunk: WorldFields["drunk"];
-  readonly drunkByTiming: WorldFields["drunkByTiming"];
-  readonly trace: TraceWitness;
-  readonly actions: readonly ChoiceWitness[];
-
-  constructor(fields: WorldFields) {
-    this.actual = fields.actual;
-    this.apparent = fields.apparent;
-    this.poisonedByTiming = fields.poisonedByTiming;
-    this.drunk = fields.drunk;
-    this.drunkByTiming = fields.drunkByTiming;
-    this.trace = fields.trace;
-    this.actions = fields.actions;
-  }
-
-  /** Returns the player with the character if exactly one player has it. */
-  holder(role: CharacterName): string | undefined {
-    const holders = [...this.actual].filter(([, actual]) => actual === role).map(([player]) => player);
-    return holders.length === 1 ? holders[0] : undefined;
-  }
-
-  actualRole(player: string): CharacterName {
-    const actual = this.actual.get(player);
-    if (actual === undefined) throw new Error(`Unknown player: ${player}`);
-    return actual;
-  }
-
-  isPoisoned(player: string, timing: Timing): boolean {
-    return this.poisonedByTiming.get(timing)?.has(player) ?? false;
-  }
-
-  isDrunk(player: string, timing?: Timing): boolean {
-    if (this.drunk.has(player) || timing === undefined) return this.drunk.has(player);
-    return this.drunkByTiming.get(timing)?.has(player) ?? false;
-  }
+/** Each solution contains the initial characters and the hidden events that agree with the puzzle. */
+export function makeWorld(fields: WorldFields) {
+  const { actual, poisonedByTiming, drunk, drunkByTiming } = fields;
+  return {
+    ...fields,
+    holder(role: CharacterName): string | undefined {
+      const holders = [...actual].filter(([, character]) => character === role);
+      return holders.length === 1 ? holders[0]?.[0] : undefined;
+    },
+    actualRole(player: string): CharacterName {
+      const role = actual.get(player);
+      if (role === undefined) throw new Error(`Unknown player: ${player}`);
+      return role;
+    },
+    isPoisoned: (player: string, timing: Timing) => poisonedByTiming.get(timing)?.has(player) === true,
+    isDrunk: (player: string, timing?: Timing) =>
+      drunk.has(player) || (timing !== undefined && drunkByTiming.get(timing)?.has(player) === true),
+  } as const;
 }
+
+export type World = ReturnType<typeof makeWorld>;
 
 /** Compare each snapshot with the initial characters and active transitions. */
 export function validateTraceWitness(witness: TraceWitness): readonly string[] {
   const errors: string[] = [];
   for (const snapshot of witness.snapshots) {
-    const expected: Record<string, string> = { ...witness.initial };
+    const expected: Record<string, CharacterName> = { ...witness.initial };
     const changes = witness.transitions
       .filter((change) => timingOrder(change.timing) <= timingOrder(snapshot.timing))
       .toSorted((a, b) => timingOrder(a.timing) - timingOrder(b.timing));
-    const atBoundary = new Map<string, string>();
+    const atBoundary = new Map<string, CharacterName>();
     for (const change of changes) {
       const key = JSON.stringify([change.player, change.timing]);
       const prior = atBoundary.get(key);

@@ -15,8 +15,7 @@ export function hasAbilityAt(game: Game, player: string, role: CharacterName, ti
   });
 }
 
-function gainHolds(game: Game, gain: AbilityEvent, timing: Timing): Bool {
-  if (gain.source === undefined) return gain.active;
+function gainHolds(game: Game, gain: Extract<AbilityEvent, { kind: "gain" }>, timing: Timing): Bool {
   return game.allOf([
     gain.active,
     game.characterAt(gain.player, gain.source, timing),
@@ -57,11 +56,11 @@ export function playerChosenAt(
   choice: Pick<ChoiceAction, "actor" | "ability" | "timing">,
   target: string,
 ): Bool {
-  const { actor, ability = "", timing } = choice;
+  const { actor, ability, timing } = choice;
   return game.defer(["chosen", actor, ability, target, timing], () =>
     game.anyOf(
       game.choiceActions
-        .filter((action) => action.actor === actor && action.ability === choice.ability && action.timing === timing)
+        .filter((action) => action.actor === actor && action.ability === ability && action.timing === timing)
         .flatMap((action) => action.choices.get(target) ?? []),
     ),
   );
@@ -80,8 +79,7 @@ export function preventWakeAt(game: Game, player: string, timing: Timing, active
 }
 
 export function wakePreventedAt(game: Game, player: string, timing: Timing): Bool {
-  const key = ["wakePrevented", player, timing];
-  return game.defer(["isWakePrevented", player, timing], () => game.anyOf(game.sources(key)));
+  return game.anySource(["wakePrevented", player, timing]);
 }
 
 /** The player wakes for the character at this time while `active` is true. */
@@ -102,11 +100,10 @@ export function wakesAt(game: Game, player: string, role: CharacterName, timing:
   const round = phase === "night" ? number : 0;
   const schedule = { first: round === 1, second: round === 2, every: round >= 1, exceptFirst: round >= 2 };
   const scheduled = game.constantBool(character.wake !== undefined && schedule[character.wake]);
-  const conditional = game.defer(["wakesOnCondition", player, role, timing], () =>
-    game.anyOf(game.sources(["conditionalWake", player, role, timing])),
-  );
   return game.allOf([
-    character.onCondition === true ? game.anyOf([scheduled, conditional]) : scheduled,
+    character.onCondition === true
+      ? game.anyOf([scheduled, game.anySource(["conditionalWake", player, role, timing])])
+      : scheduled,
     character.untilUsed === true ? abilityUsedBefore(game, player, role, timing).not() : game.constantBool(true),
     // An Exorcist can stop the wake of a Demon.
     character.type === "demon" ? wakePreventedAt(game, player, timing).not() : game.constantBool(true),

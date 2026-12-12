@@ -54,14 +54,23 @@ export class Formula {
 
   /** While `when` is true, at least `count` of the values are true. */
   addAtLeast(values: readonly Bool[], count: number, when?: Bool): void {
-    const guard = when === undefined ? [] : [-when.id];
-    for (const clause of this.atLeastClauses(ids(values), count)) this.addClause([...guard, ...clause]);
+    if (count <= 1 || count >= values.length - 1)
+      return this.addAtMost(
+        values.map((value) => value.not()),
+        values.length - count,
+        when,
+      );
+    const bound = new Bool(this.atLeast(ids(values), count));
+    if (when) this.addImplication(when, bound);
+    else this.addTruth(bound);
   }
 
   /** While `when` is true, exactly `count` of the values are true. */
   addExactly(values: readonly Bool[], count: number, when?: Bool): void {
-    this.addAtMost(values, count, when);
-    this.addAtLeast(values, count, when);
+    const inputs = values.filter((value) => Math.abs(value.id) !== TRUE);
+    const needed = count - values.filter((value) => value.id === TRUE).length;
+    this.addAtMost(inputs, needed, when);
+    this.addAtLeast(inputs, needed, when);
   }
 
   /** The number of true `left` values is at most the number of true `right` values. */
@@ -73,25 +82,34 @@ export class Formula {
   /** Each occurrence of a literal counts as a separate input. */
   boolSumEquals(values: readonly Bool[], count: number): Bool {
     const literals = ids(values).toSorted((left, right) => left - right);
-    if (count < 0 || count > literals.length) return this.constantBool(false);
-    const bounds: Bool[] = [];
-    if (count > 0) bounds.push(new Bool(this.atLeast(literals, count)));
-    if (count < literals.length) bounds.push(new Bool(-this.atLeast(literals, count + 1)));
-    return this.allOf(bounds);
+    const lower = new Bool(this.atLeast(literals, count));
+    const upper = new Bool(this.atLeast(literals, count + 1));
+    return this.allOf([lower, upper.not()]);
   }
 
   allOf(values: readonly Bool[]): Bool {
-    return this.gate("all_of", values, true, (literals, result) => {
-      for (const literal of literals) this.addClause([-result, literal]);
-      this.addClause([result, ...literals.map((literal) => -literal)]);
-    });
+    return this.or(values.map((value) => -value.id)).not();
   }
 
   anyOf(values: readonly Bool[]): Bool {
-    return this.gate("any_of", values, false, (literals, result) => {
-      this.addClause([-result, ...literals]);
-      for (const literal of literals) this.addClause([result, -literal]);
-    });
+    return this.or(ids(values));
+  }
+
+  /** Use one OR gate for a set of literals and the dual AND of their negations. */
+  private or(inputs: readonly Literal[]): Bool {
+    const unique = new Set(inputs);
+    unique.delete(-TRUE);
+    if (unique.has(TRUE) || inputs.some((value) => unique.has(-value))) return this.constantBool(true);
+    if (unique.size < 2) return new Bool(unique.values().next().value ?? -TRUE);
+    const literals = [...unique].toSorted((a, b) => a - b);
+    const key = literals.join(" ");
+    const known = this.gates.get(key);
+    if (known) return known;
+    const result = this.newBool();
+    this.addClause([-result.id, ...literals]);
+    for (const literal of literals) this.addClause([result.id, -literal]);
+    this.gates.set(key, result);
+    return result;
   }
 
   /** Close the formula. A later change throws an error. */
@@ -107,35 +125,6 @@ export class Formula {
   private addClause(clause: Clause): void {
     this.assertOpen();
     this.clauses.push(clause);
-  }
-
-  // Return the variable for an AND or OR gate with these inputs.
-  // If an equivalent gate is available, use its variable.
-  // The identity element is true for AND and false for OR.
-  // Remove each input that has the value of the identity element.
-  // An absorbing operand or a complementary pair gives a constant result.
-  private gate(
-    kind: string,
-    values: readonly Bool[],
-    identity: boolean,
-    build: (literals: readonly Literal[], result: Literal) => void,
-  ): Bool {
-    const unique = new Set(ids(values));
-    const absorbing = identity ? -TRUE : TRUE;
-    if (unique.has(absorbing)) return this.constantBool(!identity);
-    unique.delete(-absorbing);
-    const literals = [...unique].toSorted((left, right) => left - right);
-    if (literals.some((literal) => unique.has(-literal))) return this.constantBool(!identity);
-    if (literals.length === 0) return this.constantBool(identity);
-    if (literals.length === 1) return new Bool(literals[0] ?? TRUE);
-    const key = `${kind} ${literals.join(" ")}`;
-    let cached = this.gates.get(key);
-    if (cached === undefined) {
-      cached = this.newBool();
-      build(literals, cached.id);
-      this.gates.set(key, cached);
-    }
-    return cached;
   }
 
   private atMostClauses(literals: readonly Literal[], count: number): Clause[] {
@@ -156,28 +145,20 @@ export class Formula {
     );
   }
 
-  private atLeastClauses(literals: readonly Literal[], count: number): Clause[] {
-    // The complementary bound needs no counter for these counts.
-    if (count <= 1 || count >= literals.length - 1)
-      return this.atMostClauses(
-        literals.map((literal) => -literal),
-        literals.length - count,
-      );
-    return [[this.atLeast(literals, count)]];
-  }
-
-  // Give the literal that is true only if at least `count` inputs are true, where 1 <= count <= inputs.
-  // Each counter cell uses the two cells for the inputs without the last input.
-  // Constraints on the same inputs use the same cells.
+  /** Each counter cell uses the two cells for the inputs without the last input. */
   private atLeast(literals: readonly Literal[], count: number): Literal {
-    if (count === 1) return this.anyOf(literals.map((literal) => new Bool(literal))).id;
-    if (count === literals.length) return this.allOf(literals.map((literal) => new Bool(literal))).id;
+    if (!Number.isInteger(count)) throw new Error("Cardinality must be an integer.");
+    if (count <= 0) return TRUE;
+    if (count > literals.length) return -TRUE;
+    if (count === 1) return this.or(literals).id;
+    if (count === literals.length) return -this.or(literals.map((value) => -value)).id;
     const key = `at_least ${count} ${literals.join(" ")}`;
     let cached = this.gates.get(key);
     if (cached === undefined) {
       const last = literals.at(-1) ?? TRUE;
-      const without = this.atLeast(literals.slice(0, -1), count);
-      const withLast = this.atLeast(literals.slice(0, -1), count - 1);
+      const prefix = literals.slice(0, -1);
+      const without = this.atLeast(prefix, count);
+      const withLast = this.atLeast(prefix, count - 1);
       cached = this.newBool();
       this.addClause([cached.id, -without]);
       this.addClause([cached.id, -last, -withLast]);

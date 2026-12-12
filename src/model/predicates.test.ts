@@ -232,7 +232,7 @@ test.each([0, 1, 2, 3, 4])("Xaan poisons Townsfolk on X = %p", async (outsiderCo
   const outsiders = (["Klutz", "Recluse", "Sweetheart", "Saint"] as const).slice(0, outsiderCount);
   const players = ["Chef", "Imp", "Xaan", ...outsiders.map((_, index) => `Outsider ${index + 1}`)];
   const script: Script = ["Chef", "Imp", "Xaan", ...outsiders];
-  const game = buildPuzzleModel({ players, script, setup: false }, backend);
+  const game = buildPuzzleModel({ players, script, setup: "none" }, backend);
   for (const [index, player] of players.entries()) game.fixActual(player, script[index]!);
   const found = await game.solveAll();
   expect(found).toHaveLength(1);

@@ -224,10 +224,11 @@ export const CLAIM_EDITOR_CASES: readonly {
   },
   {
     name: "action targets, death choices, and confirmation",
-    script: ["Assassin", "Professor", "Slayer", "Moonchild", "Klutz", "Nightwatchman"],
+    script: ["Assassin", "Professor", "Slayer", "Golem", "Moonchild", "Klutz", "Nightwatchman"],
     claims: [
       { type: "Assassin", name: "Ada", target: "Cara", timing: "night_2" },
       { type: "Professor", name: "Ada", target: "Ben", timing: "night_3" },
+      { type: "Golem", name: "Ada", target: "Ben", killed: false, timing: "day_3" },
       { type: "Slayer", name: "Ada", target: "Cara", killed: false, timing: "day_2" },
       { type: "Moonchild", name: "Ada", chosen: "Ben", timing: "day_2" },
       { type: "Klutz", name: "Ada", chosen: "Cara", timing: "day_3" },

@@ -22,6 +22,17 @@ type TestPuzzleDoc = PuzzleDoc & {
   readonly roleConstraints?: { readonly possible?: RoleLists; readonly excluded?: RoleLists };
 };
 
+/** Seat the players in the order shown. Each player starts as the specified character. */
+function seated(roles: Readonly<Record<string, CharacterName>>): Omit<TestPuzzleDoc, "claims"> {
+  const possible = Object.fromEntries(Object.entries(roles).map(([player, role]) => [player, [role]]));
+  return {
+    players: Object.keys(roles),
+    script: [...new Set(Object.values(roles))],
+    setup: "none",
+    roleConstraints: { possible },
+  };
+}
+
 function buildFromDoc(doc: TestPuzzleDoc, backend: SatBackend): Game {
   const { roleConstraints = {}, ...puzzleDoc } = doc;
   const game = buildPuzzleFromDoc(puzzleDoc, backend);
@@ -79,10 +90,7 @@ describe("buildFromDoc", () => {
   });
   test("Innkeeper choices make exactly one protected player drunk until dusk", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Innkeeper", "Chef", "Gambler", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Innkeeper"], B: ["Chef"], C: ["Gambler"], D: ["Imp"] } },
+      ...seated({ A: "Innkeeper", B: "Chef", C: "Gambler", D: "Imp" }),
       claims: [{ type: "Innkeeper", name: "A", choices: [{ players: ["B", "C"], timing: "night_2" }] }],
     });
 
@@ -96,10 +104,7 @@ describe("buildFromDoc", () => {
   });
   test("a sober Innkeeper choice protects both players from the Demon", async () => {
     const baseDoc: TestPuzzleDoc = {
-      players: ["A", "B", "C", "D"],
-      script: ["Innkeeper", "Chef", "Gambler", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Innkeeper"], B: ["Chef"], C: ["Gambler"], D: ["Imp"] } },
+      ...seated({ A: "Innkeeper", B: "Chef", C: "Gambler", D: "Imp" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["B"] }],
       claims: [],
     };
@@ -114,10 +119,7 @@ describe("buildFromDoc", () => {
   });
   test("a drunk Demon cannot produce a night death", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Courtier", "Imp", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Courtier"], B: ["Imp"], C: ["Chef"] } },
+      ...seated({ A: "Courtier", B: "Imp", C: "Chef" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["C"] }],
       claims: [{ type: "Courtier", name: "A", timing: "night_1", role: "Imp", drunkTimings: ["night_2"] }],
     });
@@ -126,10 +128,7 @@ describe("buildFromDoc", () => {
   });
   test("a healthy Fool survives their first death but not a later one", async () => {
     const baseDoc: TestPuzzleDoc = {
-      players: ["A", "B", "C"],
-      script: ["Fool", "Chef", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Fool"], B: ["Chef"], C: ["Imp"] } },
+      ...seated({ A: "Fool", B: "Chef", C: "Imp" }),
       claims: [],
     };
 
@@ -146,10 +145,7 @@ describe("buildFromDoc", () => {
   });
   test("another role's protection does not consume the Fool ability", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D", "E"],
-      script: ["Fool", "Tea Lady", "Chef", "Empath", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Fool"], B: ["Tea Lady"], C: ["Chef"], D: ["Empath"], E: ["Imp"] } },
+      ...seated({ A: "Fool", B: "Tea Lady", C: "Chef", D: "Empath", E: "Imp" }),
       timeline: [
         { timing: "day_1", type: "survivedExecution", players: ["A"] },
         { timing: "night_2", type: "nightDeath", players: ["B"] },
@@ -162,10 +158,7 @@ describe("buildFromDoc", () => {
   });
   test("a healthy Pacifist can explain a good player's survived execution", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Pacifist", "Chef", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Pacifist"], B: ["Chef"], C: ["Imp"] } },
+      ...seated({ A: "Pacifist", B: "Chef", C: "Imp" }),
       timeline: [{ timing: "day_1", type: "survivedExecution", players: ["B"] }],
       claims: [],
     });
@@ -174,10 +167,7 @@ describe("buildFromDoc", () => {
   });
   test("an executed Minion makes everyone except the Minstrel drunk through the following day", async () => {
     const baseDoc: TestPuzzleDoc = {
-      players: ["A", "B", "C", "D"],
-      script: ["Minstrel", "Devil's Advocate", "Imp", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Minstrel"], B: ["Devil's Advocate"], C: ["Imp"], D: ["Chef"] } },
+      ...seated({ A: "Minstrel", B: "Devil's Advocate", C: "Imp", D: "Chef" }),
       timeline: [{ timing: "day_1", type: "execution", players: ["B"] }],
       claims: [],
     };
@@ -198,10 +188,7 @@ describe("buildFromDoc", () => {
   });
   test("an Assassin kill bypasses Fool protection and consumes the ability", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Assassin", "Fool", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Assassin"], B: ["Fool"], C: ["Chef"] } },
+      ...seated({ A: "Assassin", B: "Fool", C: "Chef" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["B"] }],
       claims: [
         {
@@ -218,10 +205,7 @@ describe("buildFromDoc", () => {
   });
   test("the Assassin still kills the Goon before becoming drunk", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Assassin", "Goon", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Assassin"], B: ["Goon"], C: ["Chef"] } },
+      ...seated({ A: "Assassin", B: "Goon", C: "Chef" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["B"] }],
       claims: [{ type: "Assassin", name: "A", target: "B", timing: "night_2", possibleActualRoles: ["Assassin"] }],
     });
@@ -231,10 +215,7 @@ describe("buildFromDoc", () => {
   });
   test("the Assassin cannot use their ability more than once", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Assassin", "Chef", "Empath"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Assassin"], B: ["Chef"], C: ["Empath"] } },
+      ...seated({ A: "Assassin", B: "Chef", C: "Empath" }),
       timeline: [
         { timing: "night_2", type: "nightDeath", players: ["B"] },
         { timing: "night_3", type: "nightDeath", players: ["C"] },
@@ -249,10 +230,7 @@ describe("buildFromDoc", () => {
   });
   test("Sailor choice drunks exactly one participant and only a drunk Sailor can die", async () => {
     const baseDoc: TestPuzzleDoc = {
-      players: ["A", "B", "C", "D"],
-      script: ["Sailor", "Chef", "Empath", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Sailor"], B: ["Chef"], C: ["Empath"], D: ["Imp"] } },
+      ...seated({ A: "Sailor", B: "Chef", C: "Empath", D: "Imp" }),
       claims: [{ type: "Sailor", name: "A", choices: [{ player: "B", timing: "night_1" }] }],
     };
     const worlds = await solve(baseDoc);
@@ -268,10 +246,7 @@ describe("buildFromDoc", () => {
   });
   test("a Sailor cannot choose a dead player", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Sailor", "Chef", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Sailor"], B: ["Chef"], C: ["Imp"] } },
+      ...seated({ A: "Sailor", B: "Chef", C: "Imp" }),
       timeline: [{ timing: "day_1", type: "execution", players: ["B"] }],
       claims: [
         {
@@ -287,10 +262,7 @@ describe("buildFromDoc", () => {
   });
   test("Grandmother dies when the Demon kills their grandchild", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Grandmother", "Chef", "Empath", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Grandmother"], B: ["Chef"], C: ["Empath"], D: ["Imp"] } },
+      ...seated({ A: "Grandmother", B: "Chef", C: "Empath", D: "Imp" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["A", "B"] }],
       claims: [{ type: "Grandmother", name: "A", grandchild: "B", role: "Chef", timing: "night_1" }],
     });
@@ -298,10 +270,7 @@ describe("buildFromDoc", () => {
   });
   test("Moonchild and Godfather choices provide conditional night-death sources", async () => {
     const moonchildWorlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Moonchild", "Chef", "Empath"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Moonchild"], B: ["Chef"], C: ["Empath"] } },
+      ...seated({ A: "Moonchild", B: "Chef", C: "Empath" }),
       timeline: [
         { timing: "day_1", type: "execution", players: ["A"] },
         { timing: "night_2", type: "nightDeath", players: ["B"] },
@@ -311,10 +280,7 @@ describe("buildFromDoc", () => {
     expect(moonchildWorlds).toHaveLength(1);
 
     const godfatherWorlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Godfather", "Moonchild", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Godfather"], B: ["Moonchild"], C: ["Chef"] } },
+      ...seated({ A: "Godfather", B: "Moonchild", C: "Chef" }),
       timeline: [
         { timing: "day_1", type: "execution", players: ["B"] },
         { timing: "night_2", type: "nightDeath", players: ["C"] },
@@ -333,12 +299,7 @@ describe("buildFromDoc", () => {
   });
   test("the Godfather wakes and must choose a victim after an Outsider dies during the day", async () => {
     const baseDoc: TestPuzzleDoc = {
-      players: ["A", "B", "C", "D", "E"],
-      script: ["Godfather", "Moonchild", "Chambermaid", "Empath", "Chef"],
-      setup: "none",
-      roleConstraints: {
-        possible: { A: ["Godfather"], B: ["Moonchild"], C: ["Chambermaid"], D: ["Empath"], E: ["Chef"] },
-      },
+      ...seated({ A: "Godfather", B: "Moonchild", C: "Chambermaid", D: "Empath", E: "Chef" }),
       claims: [
         {
           type: "Chambermaid",
@@ -378,10 +339,7 @@ describe("buildFromDoc", () => {
   test("a Godfather kill can fail against a protected target", async () => {
     const game = buildFromDoc(
       {
-        players: ["A", "B", "C", "D"],
-        script: ["Godfather", "Moonchild", "Sailor", "Chef"],
-        setup: "none",
-        roleConstraints: { possible: { A: ["Godfather"], B: ["Moonchild"], C: ["Sailor"], D: ["Chef"] } },
+        ...seated({ A: "Godfather", B: "Moonchild", C: "Sailor", D: "Chef" }),
         timeline: [
           { timing: "day_1", type: "execution", players: ["B"] },
           { timing: "night_2", type: "nightDeath", players: [] },
@@ -408,10 +366,7 @@ describe("buildFromDoc", () => {
   });
   test("a healthy Tinker can die at night without another death source", async () => {
     const worlds = await solve({
-      players: ["A", "B"],
-      script: ["Tinker", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Tinker"], B: ["Chef"] } },
+      ...seated({ A: "Tinker", B: "Chef" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["A"] }],
       claims: [],
     });
@@ -419,10 +374,7 @@ describe("buildFromDoc", () => {
   });
   test("an explicit Tinker death can happen by day only while the Tinker is healthy", async () => {
     const baseDoc: TestPuzzleDoc = {
-      players: ["A", "B", "C"],
-      script: ["Tinker", "Courtier", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Tinker"], B: ["Courtier"], C: ["Chef"] } },
+      ...seated({ A: "Tinker", B: "Courtier", C: "Chef" }),
       timeline: [{ timing: "day_1", type: "tinkerDeath", players: ["A"] }],
       claims: [],
     };
@@ -437,10 +389,7 @@ describe("buildFromDoc", () => {
   });
   test("Pukka poisons on the first night and kills the previous target later", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Pukka", "Chef", "Empath"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Pukka"], B: ["Chef"], C: ["Empath"] } },
+      ...seated({ A: "Pukka", B: "Chef", C: "Empath" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["B"] }],
       claims: [],
     });
@@ -451,10 +400,7 @@ describe("buildFromDoc", () => {
   });
   test("Pukka may poison itself without suppressing the choice that caused the poison", async () => {
     const worlds = await solve({
-      players: ["A"],
-      script: ["Pukka"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Pukka"] } },
+      ...seated({ A: "Pukka" }),
       claims: [],
     });
 
@@ -465,10 +411,7 @@ describe("buildFromDoc", () => {
   test("Pukka can choose the Goon even though the resulting drunkenness prevents poison", async () => {
     const game = buildFromDoc(
       {
-        players: ["A", "B"],
-        script: ["Pukka", "Goon"],
-        setup: "none",
-        roleConstraints: { possible: { A: ["Pukka"], B: ["Goon"] } },
+        ...seated({ A: "Pukka", B: "Goon" }),
         claims: [],
       },
       backend,
@@ -482,10 +425,7 @@ describe("buildFromDoc", () => {
   });
   test("Pukka poison persists while the Pukka is drunk and kills after they recover", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Pukka", "Chef", "Courtier", "Empath"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Pukka"], B: ["Chef"], C: ["Courtier"], D: ["Empath"] } },
+      ...seated({ A: "Pukka", B: "Chef", C: "Courtier", D: "Empath" }),
       timeline: [
         { timing: "day_1", type: "execution", players: ["D"] },
         { timing: "night_4", type: "nightDeath", players: ["B"] },
@@ -509,10 +449,7 @@ describe("buildFromDoc", () => {
   });
   test("an Exorcist blocks the Pukka's new choice but not the prior poisoned player's death", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Pukka", "Chef", "Exorcist"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Pukka"], B: ["Chef"], C: ["Exorcist"] } },
+      ...seated({ A: "Pukka", B: "Chef", C: "Exorcist" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["B"] }],
       claims: [
         {
@@ -530,10 +467,7 @@ describe("buildFromDoc", () => {
   });
   test("a resurrection requires a matching Professor action claim when no Shabaloth is in play", async () => {
     const baseDoc: TestPuzzleDoc = {
-      players: ["A", "B", "C"],
-      script: ["Professor", "Chef", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Professor"], B: ["Chef"], C: ["Imp"] } },
+      ...seated({ A: "Professor", B: "Chef", C: "Imp" }),
       timeline: [
         { timing: "day_1", type: "execution", players: ["B"] },
         { timing: "night_2", type: "resurrection", players: ["B"] },
@@ -578,10 +512,7 @@ describe("buildFromDoc", () => {
   });
   test("a healthy Shabaloth can regurgitate a player who was already dead when chosen", async () => {
     const baseDoc: TestPuzzleDoc = {
-      players: ["A", "B", "C", "D"],
-      script: ["Shabaloth", "Chef", "Courtier", "Empath"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Shabaloth"], B: ["Chef"], C: ["Courtier"], D: ["Empath"] } },
+      ...seated({ A: "Shabaloth", B: "Chef", C: "Courtier", D: "Empath" }),
       timeline: [
         { timing: "day_1", type: "execution", players: ["B"] },
         { timing: "night_3", type: "resurrection", players: ["B"] },
@@ -609,10 +540,7 @@ describe("buildFromDoc", () => {
   });
   test("claims can set a possible actual role outside the apparent role", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Lunatic", "Empath", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Lunatic"], B: ["Empath"], C: ["Imp"] } },
+      ...seated({ A: "Lunatic", B: "Empath", C: "Imp" }),
       claims: [{ type: "Empath", name: "A", possibleActualRoles: ["Lunatic"], count: 0 }],
     });
     expect(worlds).toHaveLength(1);
@@ -630,10 +558,7 @@ describe("buildFromDoc", () => {
   });
   test("Widow in play poisons one player across info timings", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Widow", "Imp", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Widow"], B: ["Imp"], C: ["Chef"] } },
+      ...seated({ A: "Widow", B: "Imp", C: "Chef" }),
       claims: [{ type: "Chef", name: "C", count: 0, heardWidowCall: true }],
     });
     expect(worlds).toHaveLength(1);
@@ -653,10 +578,7 @@ describe("buildFromDoc", () => {
   });
   test("Widow in play requires a good player to hear the Widow call", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Widow", "Imp", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Widow"], B: ["Imp"], C: ["Chef"] } },
+      ...seated({ A: "Widow", B: "Imp", C: "Chef" }),
       claims: [{ type: "Chef", name: "A", count: 0, heardWidowCall: true }],
     });
     expect(worlds).toEqual([]);
@@ -688,10 +610,7 @@ describe("buildFromDoc", () => {
   });
   test("ordinary poison sources cap the number of poisoned players", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Poisoner", "Imp", "Chef", "Empath"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Poisoner"], B: ["Imp"], C: ["Chef"], D: ["Empath"] } },
+      ...seated({ A: "Poisoner", B: "Imp", C: "Chef", D: "Empath" }),
       claims: [
         { type: "Chef", name: "C", count: 0 },
         { type: "Empath", name: "D", count: 0 },
@@ -711,20 +630,14 @@ describe("buildFromDoc", () => {
   });
   test("Evil Twin in play requires a good player to claim knowledge", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Evil Twin", "Imp", "Soldier"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Evil Twin"], B: ["Imp"], C: ["Soldier"] } },
+      ...seated({ A: "Evil Twin", B: "Imp", C: "Soldier" }),
       claims: [{ type: "Soldier", name: "C" }],
     });
     expect(worlds).toEqual([]);
   });
   test("any good claimant can claim knowledge of an Evil Twin", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Evil Twin", "Imp", "Soldier"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Evil Twin"], B: ["Imp"], C: ["Soldier"] } },
+      ...seated({ A: "Evil Twin", B: "Imp", C: "Soldier" }),
       claims: [{ type: "Soldier", name: "C", knownEvilTwin: "A" }],
     });
     expect(worlds).toHaveLength(1);
@@ -809,10 +722,7 @@ describe("buildFromDoc", () => {
   });
   test("Sweetheart death makes one persistent target drunk after the death timing", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Sweetheart", "Artist", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Sweetheart"], B: ["Artist"], C: ["Imp"] } },
+      ...seated({ A: "Sweetheart", B: "Artist", C: "Imp" }),
       timeline: [{ timing: "day_1", type: "execution", players: ["A"] }],
       claims: [
         {
@@ -846,19 +756,7 @@ describe("buildFromDoc", () => {
   });
   test("Clockmaker uses the puzzle seating order", async () => {
     const worlds = await solve({
-      players: ["Demon", "Minion", "Clockmaker", "A", "B", "C"],
-      script: ["Imp", "Baron", "Clockmaker", "Chef", "Empath", "Investigator"],
-      setup: "none",
-      roleConstraints: {
-        possible: {
-          Demon: ["Imp"],
-          Minion: ["Baron"],
-          Clockmaker: ["Clockmaker"],
-          A: ["Chef"],
-          B: ["Empath"],
-          C: ["Investigator"],
-        },
-      },
+      ...seated({ Demon: "Imp", Minion: "Baron", Clockmaker: "Clockmaker", A: "Chef", B: "Empath", C: "Investigator" }),
       claims: [
         {
           type: "Clockmaker",
@@ -871,20 +769,15 @@ describe("buildFromDoc", () => {
   });
   test("Chambermaid counts players who woke due to their ability", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D", "E", "F", "G"],
-      script: ["Chambermaid", "Clockmaker", "Oracle", "Exorcist", "Scarlet Woman", "Imp", "Butler"],
-      setup: "none",
-      roleConstraints: {
-        possible: {
-          A: ["Chambermaid"],
-          B: ["Clockmaker"],
-          C: ["Oracle"],
-          D: ["Exorcist"],
-          E: ["Scarlet Woman"],
-          F: ["Imp"],
-          G: ["Butler"],
-        },
-      },
+      ...seated({
+        A: "Chambermaid",
+        B: "Clockmaker",
+        C: "Oracle",
+        D: "Exorcist",
+        E: "Scarlet Woman",
+        F: "Imp",
+        G: "Butler",
+      }),
       claims: [
         {
           type: "Chambermaid",
@@ -903,10 +796,7 @@ describe("buildFromDoc", () => {
 
   test("Chambermaid counts a Gambler waking on the second night", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Chambermaid", "Gambler", "Chef", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Chambermaid"], B: ["Gambler"], C: ["Chef"], D: ["Imp"] } },
+      ...seated({ A: "Chambermaid", B: "Gambler", C: "Chef", D: "Imp" }),
       claims: [
         {
           type: "Chambermaid",
@@ -920,10 +810,7 @@ describe("buildFromDoc", () => {
   });
   test("the first player to choose the Goon becomes drunk until dusk", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Chambermaid", "Goon", "Chef", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Chambermaid"], B: ["Goon"], C: ["Chef"], D: ["Imp"] } },
+      ...seated({ A: "Chambermaid", B: "Goon", C: "Chef", D: "Imp" }),
       claims: [
         {
           type: "Chambermaid",
@@ -940,10 +827,7 @@ describe("buildFromDoc", () => {
   });
   test("a Demon cannot kill the Goon unless another ability chose the Goon first", async () => {
     const baseDoc: TestPuzzleDoc = {
-      players: ["A", "B", "C", "D"],
-      script: ["Sailor", "Goon", "Shabaloth", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Sailor"], B: ["Goon"], C: ["Shabaloth"], D: ["Chef"] } },
+      ...seated({ A: "Sailor", B: "Goon", C: "Shabaloth", D: "Chef" }),
       timeline: [
         { timing: "day_1", type: "execution", players: ["D"] },
         { timing: "night_2", type: "nightDeath", players: ["B"] },
@@ -973,10 +857,7 @@ describe("buildFromDoc", () => {
   });
   test("only the first nightly choice of the Goon makes its chooser drunk", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Chambermaid", "Goon", "Devil's Advocate", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Chambermaid"], B: ["Goon"], C: ["Devil's Advocate"], D: ["Imp"] } },
+      ...seated({ A: "Chambermaid", B: "Goon", C: "Devil's Advocate", D: "Imp" }),
       claims: [
         {
           type: "Chambermaid",
@@ -998,10 +879,7 @@ describe("buildFromDoc", () => {
   });
   test("an evil chooser turns the Goon evil for later alignment checks", async () => {
     const baseDoc: TestPuzzleDoc = {
-      players: ["A", "B", "C", "D"],
-      script: ["Moonchild", "Goon", "Devil's Advocate", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Moonchild"], B: ["Goon"], C: ["Devil's Advocate"], D: ["Chef"] } },
+      ...seated({ A: "Moonchild", B: "Goon", C: "Devil's Advocate", D: "Chef" }),
       timeline: [
         { timing: "day_1", type: "execution", players: ["A"] },
         { timing: "night_2", type: "nightDeath", players: ["B"] },
@@ -1030,10 +908,7 @@ describe("buildFromDoc", () => {
   test("an evil Goon may lie in later claims", async () => {
     const game = buildFromDoc(
       {
-        players: ["A", "B", "C", "D"],
-        script: ["Devil's Advocate", "Goon", "Chef", "Imp"],
-        setup: "none",
-        roleConstraints: { possible: { A: ["Devil's Advocate"], B: ["Goon"], C: ["Chef"], D: ["Imp"] } },
+        ...seated({ A: "Devil's Advocate", B: "Goon", C: "Chef", D: "Imp" }),
         claims: [
           {
             type: "Devil's Advocate",
@@ -1062,10 +937,7 @@ describe("buildFromDoc", () => {
   });
   test("only an evil Goon can make an ordinary changed-role claim", async () => {
     const baseDoc: TestPuzzleDoc = {
-      players: ["A", "B", "C", "D"],
-      script: ["Devil's Advocate", "Goon", "Artist", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Devil's Advocate"], B: ["Goon"], C: ["Artist"], D: ["Imp"] } },
+      ...seated({ A: "Devil's Advocate", B: "Goon", C: "Artist", D: "Imp" }),
       claims: [
         { type: "Goon", name: "B", timing: "night_1", possibleActualRoles: ["Goon"] },
         {
@@ -1109,10 +981,7 @@ describe("buildFromDoc", () => {
   });
   test("a good Goon stays honest while the good chooser is drunk", async () => {
     const doc: TestPuzzleDoc = {
-      players: ["A", "B", "C", "D"],
-      script: ["Chambermaid", "Goon", "Chef", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Chambermaid"], B: ["Goon"], C: ["Chef"], D: ["Imp"] } },
+      ...seated({ A: "Chambermaid", B: "Goon", C: "Chef", D: "Imp" }),
       claims: [
         {
           type: "Chambermaid",
@@ -1149,10 +1018,7 @@ describe("buildFromDoc", () => {
   });
   test("Chambermaid stops counting a Seamstress after they use their ability", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Chambermaid", "Seamstress", "Chef", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Chambermaid"], B: ["Seamstress"], C: ["Chef"], D: ["Imp"] } },
+      ...seated({ A: "Chambermaid", B: "Seamstress", C: "Chef", D: "Imp" }),
       claims: [
         {
           type: "Chambermaid",
@@ -1176,10 +1042,7 @@ describe("buildFromDoc", () => {
   });
   test("Chambermaid does not count a Demon chosen by the Exorcist", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Chambermaid", "Exorcist", "Imp", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Chambermaid"], B: ["Exorcist"], C: ["Imp"], D: ["Chef"] } },
+      ...seated({ A: "Chambermaid", B: "Exorcist", C: "Imp", D: "Chef" }),
       claims: [
         {
           type: "Chambermaid",
@@ -1194,10 +1057,7 @@ describe("buildFromDoc", () => {
   });
   test("Princess nominations block Demon night kills unless poisoned", async () => {
     const blockedWorlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Princess", "Imp", "Chef", "Empath"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Princess"], B: ["Imp"], C: ["Chef"], D: ["Empath"] } },
+      ...seated({ A: "Princess", B: "Imp", C: "Chef", D: "Empath" }),
       timeline: [
         { timing: "day_1", type: "execution", players: ["D"] },
         { timing: "night_2", type: "nightDeath", players: ["C"] },
@@ -1221,10 +1081,7 @@ describe("buildFromDoc", () => {
   });
   test("Exorcist choices block Demon night kills", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Exorcist", "Imp", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Exorcist"], B: ["Imp"], C: ["Chef"] } },
+      ...seated({ A: "Exorcist", B: "Imp", C: "Chef" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["C"] }],
       claims: [{ type: "Exorcist", name: "A", choices: [{ timing: "night_2", player: "B" }] }],
     });
@@ -1232,10 +1089,7 @@ describe("buildFromDoc", () => {
   });
   test("Gossip death sources use following-night poisoning", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Gossip", "Poisoner", "Chef", "Empath"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Gossip"], B: ["Poisoner"], C: ["Chef"], D: ["Empath"] } },
+      ...seated({ A: "Gossip", B: "Poisoner", C: "Chef", D: "Empath" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["D"] }],
       claims: [
         {
@@ -1250,10 +1104,7 @@ describe("buildFromDoc", () => {
   });
   test("an executed Gossip has no ability when the statement would resolve", async () => {
     const worlds = await solve({
-      players: ["A", "B"],
-      script: ["Gossip", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Gossip"], B: ["Chef"] } },
+      ...seated({ A: "Gossip", B: "Chef" }),
       timeline: [
         { timing: "day_1", type: "execution", players: ["A"] },
         { timing: "night_2", type: "nightDeath", players: [] },
@@ -1271,10 +1122,7 @@ describe("buildFromDoc", () => {
   });
   test("a Professor resurrection occurs after the Gossip ability would resolve", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Gossip", "Professor", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Gossip"], B: ["Professor"], C: ["Chef"] } },
+      ...seated({ A: "Gossip", B: "Professor", C: "Chef" }),
       timeline: [
         { timing: "day_1", type: "execution", players: ["A"] },
         { timing: "night_2", type: "nightDeath", players: [] },
@@ -1294,10 +1142,7 @@ describe("buildFromDoc", () => {
   });
   test("a Gossip killed before their night-order position does not cause another death", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Gossip", "Imp", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Gossip"], B: ["Imp"], C: ["Chef"] } },
+      ...seated({ A: "Gossip", B: "Imp", C: "Chef" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["A"] }],
       claims: [
         {
@@ -1312,10 +1157,7 @@ describe("buildFromDoc", () => {
   });
   test("same-night Poisoner death removes poison before night information", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D", "E"],
-      script: ["Chambermaid", "Poisoner", "Imp", "Exorcist", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Chambermaid"], B: ["Poisoner"], C: ["Imp"], D: ["Exorcist"], E: ["Chef"] } },
+      ...seated({ A: "Chambermaid", B: "Poisoner", C: "Imp", D: "Exorcist", E: "Chef" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["B"] }],
       claims: [
         {
@@ -1329,12 +1171,7 @@ describe("buildFromDoc", () => {
   });
   test("Flowergirl remembers a Demon vote across same-night succession", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D", "E"],
-      script: ["Flowergirl", "Imp", "Scarlet Woman", "Chef", "Empath"],
-      setup: "none",
-      roleConstraints: {
-        possible: { A: ["Flowergirl"], B: ["Imp"], C: ["Scarlet Woman"], D: ["Chef"], E: ["Empath"] },
-      },
+      ...seated({ A: "Flowergirl", B: "Imp", C: "Scarlet Woman", D: "Chef", E: "Empath" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["B"] }],
       claims: [
         {
@@ -1349,10 +1186,7 @@ describe("buildFromDoc", () => {
   });
   test("Gossip-killed Imp does not create an Imp starpass", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Gossip", "Imp", "Poisoner", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Gossip"], B: ["Imp"], C: ["Poisoner"], D: ["Chef"] } },
+      ...seated({ A: "Gossip", B: "Imp", C: "Poisoner", D: "Chef" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["B"] }],
       claims: [
         {
@@ -1366,12 +1200,7 @@ describe("buildFromDoc", () => {
   });
   test("Gossip-killed Poisoner does not poison later night information", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D", "E"],
-      script: ["Chambermaid", "Gossip", "Poisoner", "Exorcist", "Chef"],
-      setup: "none",
-      roleConstraints: {
-        possible: { A: ["Chambermaid"], B: ["Gossip"], C: ["Poisoner"], D: ["Exorcist"], E: ["Chef"] },
-      },
+      ...seated({ A: "Chambermaid", B: "Gossip", C: "Poisoner", D: "Exorcist", E: "Chef" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["C"] }],
       claims: [
         {
@@ -1416,10 +1245,7 @@ describe("buildFromDoc", () => {
   });
   test("Mathematician detects an Oracle's Recluse misregistration", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Mathematician", "Oracle", "Recluse", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Mathematician"], B: ["Oracle"], C: ["Recluse"], D: ["Imp"] } },
+      ...seated({ A: "Mathematician", B: "Oracle", C: "Recluse", D: "Imp" }),
       timeline: [{ timing: "day_1", type: "execution", players: ["C"] }],
       claims: [
         { type: "Oracle", name: "B", timing: "night_2", count: 1 },
@@ -1443,26 +1269,17 @@ describe("buildFromDoc", () => {
 
   test("night death sources distinguish Leviathan from a charged Po", async () => {
     const leviathanWorlds = await solve({
-      players: ["A", "B", "C", "D", "E"],
-      script: ["Leviathan", "Chef", "Empath", "Steward", "Knight"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Leviathan"], B: ["Chef"], C: ["Empath"], D: ["Steward"], E: ["Knight"] } },
+      ...seated({ A: "Leviathan", B: "Chef", C: "Empath", D: "Steward", E: "Knight" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["B"] }],
       claims: [],
     });
     const poWorlds = await solve({
-      players: ["A", "B", "C", "D", "E"],
-      script: ["Po", "Chef", "Empath", "Steward", "Knight"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Po"], B: ["Chef"], C: ["Empath"], D: ["Steward"], E: ["Knight"] } },
+      ...seated({ A: "Po", B: "Chef", C: "Empath", D: "Steward", E: "Knight" }),
       timeline: [{ timing: "night_3", type: "nightDeath", players: ["B", "C", "D"] }],
       claims: [],
     });
     const unchargedPoWorlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Po", "Chef", "Empath", "Steward"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Po"], B: ["Chef"], C: ["Empath"], D: ["Steward"] } },
+      ...seated({ A: "Po", B: "Chef", C: "Empath", D: "Steward" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["B", "C"] }],
       claims: [],
     });
@@ -1501,10 +1318,7 @@ describe("buildFromDoc", () => {
   });
   test("a Po can target an already-dead player without charging", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Po", "Chef", "Empath", "Steward"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Po"], B: ["Chef"], C: ["Empath"], D: ["Steward"] } },
+      ...seated({ A: "Po", B: "Chef", C: "Empath", D: "Steward" }),
       timeline: [
         { timing: "day_1", type: "execution", players: ["B"] },
         { timing: "night_2", type: "nightDeath", players: [] },
@@ -1540,29 +1354,19 @@ describe("buildFromDoc", () => {
   });
   test("Demon-sourced night deaths cannot kill sober healthy Soldiers", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Soldier", "Imp", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Soldier"], B: ["Imp"], C: ["Chef"] } },
+      ...seated({ A: "Soldier", B: "Imp", C: "Chef" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["A"] }],
       claims: [],
     });
     expect(worlds).toEqual([]);
   });
   test("Demon-sourced night deaths can kill poisoned Soldiers", async () => {
-    const game = buildFromDoc(
-      {
-        players: ["A", "B", "C"],
-        script: ["Soldier", "Imp", "Poisoner"],
-        setup: "none",
-        roleConstraints: { possible: { A: ["Soldier"], B: ["Imp"], C: ["Poisoner"] } },
-        timeline: [{ timing: "night_2", type: "nightDeath", players: ["A"] }],
-        claims: [],
-      },
-      backend,
-    );
-    fixPoisoned(game, "A", true, "night_2");
-    const worlds = await game.solveAll();
+    // The Soldier must be the Poisoner's only target. A poison override would add a second source.
+    const worlds = await solve({
+      ...seated({ A: "Soldier", B: "Imp", C: "Poisoner" }),
+      timeline: [{ timing: "night_2", type: "nightDeath", players: ["A"] }],
+      claims: [],
+    });
     expect(worlds).toHaveLength(1);
     expect(worlds[0]?.poisonedByTiming.get("night_2")).toEqual(new Set(["A"]));
   });
@@ -1699,34 +1503,22 @@ describe("buildFromDoc", () => {
   });
   test("night deaths require a living catch when they kill an actual demon", async () => {
     const impWithoutMinionWorlds = await solve({
-      players: ["A", "B"],
-      script: ["Imp", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Imp"], B: ["Chef"] } },
+      ...seated({ A: "Imp", B: "Chef" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["A"] }],
       claims: [],
     });
     const impWithMinionWorlds = await solve({
-      players: ["A", "B"],
-      script: ["Imp", "Goblin"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Imp"], B: ["Goblin"] } },
+      ...seated({ A: "Imp", B: "Goblin" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["A"] }],
       claims: [],
     });
     const dyingMinionWorlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Imp", "Goblin", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Imp"], B: ["Goblin"], C: ["Chef"] } },
+      ...seated({ A: "Imp", B: "Goblin", C: "Chef" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["A", "B"] }],
       claims: [],
     });
     const poWithScarletWomanWorlds = await solve({
-      players: ["A", "B", "C", "D", "E"],
-      script: ["Po", "Scarlet Woman", "Chef", "Empath", "Steward"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Po"], B: ["Scarlet Woman"], C: ["Chef"], D: ["Empath"], E: ["Steward"] } },
+      ...seated({ A: "Po", B: "Scarlet Woman", C: "Chef", D: "Empath", E: "Steward" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["A"] }],
       claims: [],
     });
@@ -1737,18 +1529,12 @@ describe("buildFromDoc", () => {
   });
   test("Slayer shots and Witch curses require a living catch when they kill an actual demon", async () => {
     const slayerShotWithoutCatchWorlds = await solve({
-      players: ["A", "B"],
-      script: ["Imp", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Imp"], B: ["Chef"] } },
+      ...seated({ A: "Imp", B: "Chef" }),
       timeline: [{ timing: "day_1", type: "slayerShot", players: ["A"] }],
       claims: [],
     });
     const slayerShotWithCatchWorlds = await solve({
-      players: ["A", "B", "C", "D", "E"],
-      script: ["Imp", "Scarlet Woman", "Chef", "Empath", "Steward"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Imp"], B: ["Scarlet Woman"], C: ["Chef"], D: ["Empath"], E: ["Steward"] } },
+      ...seated({ A: "Imp", B: "Scarlet Woman", C: "Chef", D: "Empath", E: "Steward" }),
       timeline: [{ timing: "day_1", type: "slayerShot", players: ["A"] }],
       claims: [],
     });
@@ -1802,12 +1588,7 @@ describe("buildFromDoc", () => {
   });
   test("Snake Charmer checks same-night Fang Gu before the jump", async () => {
     const worlds = await solve({
-      players: ["SC", "Demon", "Outsider", "Witch"],
-      script: ["Snake Charmer", "Fang Gu", "Mutant", "Witch"],
-      setup: "none",
-      roleConstraints: {
-        possible: { SC: ["Snake Charmer"], Demon: ["Fang Gu"], Outsider: ["Mutant"], Witch: ["Witch"] },
-      },
+      ...seated({ SC: "Snake Charmer", Demon: "Fang Gu", Outsider: "Mutant", Witch: "Witch" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["Demon"] }],
       claims: [{ type: "Snake Charmer", name: "SC", checks: [{ timing: "night_2", player: "Demon", demon: false }] }],
     });
@@ -2003,10 +1784,7 @@ describe("buildFromDoc", () => {
   });
   test("non-Demon Fang Gu night deaths do not jump", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D", "E"],
-      script: ["Gossip", "Fang Gu", "Mutant", "Exorcist", "Artist"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Gossip"], B: ["Fang Gu"], C: ["Mutant"], D: ["Exorcist"], E: ["Artist"] } },
+      ...seated({ A: "Gossip", B: "Fang Gu", C: "Mutant", D: "Exorcist", E: "Artist" }),
       timeline: [
         { timing: "night_2", type: "nightDeath", players: ["B"] },
         { timing: "night_3", type: "nightDeath", players: ["E"] },
@@ -2028,10 +1806,7 @@ describe("buildFromDoc", () => {
   });
   test("Xaan poisons Townsfolk on the night matching the Outsider count", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Imp", "Xaan", "Drunk", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Imp"], B: ["Xaan"], C: ["Drunk"], D: ["Chef"] } },
+      ...seated({ A: "Imp", B: "Xaan", C: "Drunk", D: "Chef" }),
       claims: [],
     });
     expect(worlds).toHaveLength(1);
@@ -2042,10 +1817,7 @@ describe("buildFromDoc", () => {
   });
   test("dead Xaan does not poison on the night matching the Outsider count", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D", "E"],
-      script: ["Imp", "Xaan", "Drunk", "Puzzlemaster", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Imp"], B: ["Xaan"], C: ["Drunk"], D: ["Puzzlemaster"], E: ["Chef"] } },
+      ...seated({ A: "Imp", B: "Xaan", C: "Drunk", D: "Puzzlemaster", E: "Chef" }),
       timeline: [{ timing: "day_1", type: "execution", players: ["B"] }],
       claims: [],
     });
@@ -2115,15 +1887,32 @@ describe("buildFromDoc", () => {
   });
   test("Demon-sourced night deaths affect same-night Empath neighbors", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Empath", "Chef", "Imp", "Scarlet Woman"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Empath"], B: ["Chef"], C: ["Imp"], D: ["Scarlet Woman"] } },
+      ...seated({ A: "Empath", B: "Chef", C: "Imp", D: "Scarlet Woman" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["B"] }],
       claims: [{ type: "Empath", name: "A", timing: "night_2", count: 2 }],
     });
     expect(worlds).toHaveLength(1);
   });
+  test.each([
+    [0, 1, 1],
+    [1, 1, 0],
+    [0, 0, 0],
+  ] as const)(
+    "the Empath (%i) and Oracle (%i) read the same deaths before information",
+    async (empath, oracle, expected) => {
+      // The Shabaloth kills E and G before information. The Gambler dies after information.
+      const worlds = await solve({
+        ...seated({ A: "Empath", B: "Gambler", C: "Shabaloth", D: "Oracle", E: "Baron", F: "Steward", G: "Chef" }),
+        timeline: [{ timing: "night_2", type: "nightDeath", players: ["B", "G", "E"] }],
+        claims: [
+          { type: "Gambler", name: "B", guesses: [{ timing: "night_2", player: "A", role: "Chef" }] },
+          { type: "Empath", name: "A", timing: "night_2", count: empath },
+          { type: "Oracle", name: "D", timing: "night_2", count: oracle },
+        ],
+      });
+      expect(worlds).toHaveLength(expected);
+    },
+  );
   test("timed Empath claims use living neighbors from the timeline", async () => {
     const worlds = await solve({
       players: ["A", "B", "C", "D"],
@@ -2170,10 +1959,7 @@ describe("buildFromDoc", () => {
   });
   test("Sage information allows a Recluse to register as the Demon", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Sage", "Recluse", "Chef", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Sage"], B: ["Recluse"], C: ["Chef"], D: ["Imp"] } },
+      ...seated({ A: "Sage", B: "Recluse", C: "Chef", D: "Imp" }),
       claims: [{ type: "Sage", name: "A", timing: "night_2", demonAmong: ["B", "C"] }],
     });
 
@@ -2213,20 +1999,14 @@ describe("buildFromDoc", () => {
   });
   test("Courtier drunking disables Vortox false information", async () => {
     const validWorlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Courtier", "Vortox", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Courtier"], B: ["Vortox"], C: ["Chef"] } },
+      ...seated({ A: "Courtier", B: "Vortox", C: "Chef" }),
       claims: [
         { type: "Courtier", name: "A", timing: "night_1", role: "Vortox", drunkTimings: ["night_1"] },
         { type: "Chef", name: "C", timing: "night_1", count: 0 },
       ],
     });
     const invalidWorlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Courtier", "Vortox", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Courtier"], B: ["Vortox"], C: ["Chef"] } },
+      ...seated({ A: "Courtier", B: "Vortox", C: "Chef" }),
       claims: [
         { type: "Courtier", name: "A" },
         { type: "Chef", name: "C", timing: "night_1", count: 0 },
@@ -2238,10 +2018,7 @@ describe("buildFromDoc", () => {
   });
   test("Philosopher choice can satisfy chosen role information", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Philosopher", "Snake Charmer", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Philosopher"], B: ["Snake Charmer"], C: ["Imp"] } },
+      ...seated({ A: "Philosopher", B: "Snake Charmer", C: "Imp" }),
       claims: [
         { type: "Philosopher", name: "A", timing: "night_1", role: "Snake Charmer" },
         {
@@ -2257,10 +2034,7 @@ describe("buildFromDoc", () => {
   });
   test("Philosopher choice drunkens the chosen role while the Philosopher is alive", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Philosopher", "Empath", "Imp", "Saint"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Philosopher"], B: ["Empath"], C: ["Imp"], D: ["Saint"] } },
+      ...seated({ A: "Philosopher", B: "Empath", C: "Imp", D: "Saint" }),
       timeline: [{ timing: "day_1", type: "execution", players: ["A"] }],
       claims: [
         { type: "Philosopher", name: "A", timing: "night_1", role: "Empath" },
@@ -2314,10 +2088,7 @@ describe("buildFromDoc", () => {
   });
   test("a correct Gambler may die to a later Po attack", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Gambler", "Professor", "Po"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Gambler"], B: ["Professor"], C: ["Po"] } },
+      ...seated({ A: "Gambler", B: "Professor", C: "Po" }),
       timeline: [{ timing: "night_2", type: "nightDeath", players: ["A"] }],
       claims: [{ type: "Gambler", name: "A", guesses: [{ timing: "night_2", player: "B", role: "Professor" }] }],
     });
@@ -2326,17 +2097,11 @@ describe("buildFromDoc", () => {
   });
   test("Slayer no-kill claims exclude actual demon targets", async () => {
     const killedDemonWorlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Slayer", "Imp", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Slayer"], B: ["Imp"], C: ["Chef"] } },
+      ...seated({ A: "Slayer", B: "Imp", C: "Chef" }),
       claims: [{ type: "Slayer", name: "A", timing: "day_1", target: "B", killed: false }],
     });
     const livingTownsfolkWorlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Slayer", "Imp", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Slayer"], B: ["Imp"], C: ["Chef"] } },
+      ...seated({ A: "Slayer", B: "Imp", C: "Chef" }),
       claims: [{ type: "Slayer", name: "A", timing: "day_1", target: "C", killed: false }],
     });
     expect(killedDemonWorlds).toEqual([]);
@@ -2344,10 +2109,7 @@ describe("buildFromDoc", () => {
   });
   test("Slayer kill claims allow Recluse demon registration", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Slayer", "Recluse", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Slayer"], B: ["Recluse"], C: ["Imp"] } },
+      ...seated({ A: "Slayer", B: "Recluse", C: "Imp" }),
       claims: [{ type: "Slayer", name: "A", timing: "day_1", target: "B", killed: true }],
     });
     expect(worlds).toHaveLength(1);
@@ -2364,17 +2126,11 @@ describe("buildFromDoc", () => {
   });
   test("Slayer kill claims require Scarlet Woman when an actual Demon dies and play continues", async () => {
     const noCatchWorlds = await solve({
-      players: ["A", "B"],
-      script: ["Slayer", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Slayer"], B: ["Imp"] } },
+      ...seated({ A: "Slayer", B: "Imp" }),
       claims: [{ type: "Slayer", name: "A", timing: "day_1", target: "B", killed: true }],
     });
     const catchWorlds = await solve({
-      players: ["A", "B", "C", "D", "E"],
-      script: ["Slayer", "Imp", "Scarlet Woman", "Chef", "Empath"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Slayer"], B: ["Imp"], C: ["Scarlet Woman"], D: ["Chef"], E: ["Empath"] } },
+      ...seated({ A: "Slayer", B: "Imp", C: "Scarlet Woman", D: "Chef", E: "Empath" }),
       claims: [{ type: "Slayer", name: "A", timing: "day_1", target: "B", killed: true }],
     });
     expect(noCatchWorlds).toEqual([]);
@@ -2382,10 +2138,7 @@ describe("buildFromDoc", () => {
   });
   test("Scarlet Woman cannot catch a slain Demon below five alive players", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Slayer", "Imp", "Scarlet Woman", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Slayer"], B: ["Imp"], C: ["Scarlet Woman"], D: ["Chef"] } },
+      ...seated({ A: "Slayer", B: "Imp", C: "Scarlet Woman", D: "Chef" }),
       timeline: [{ timing: "day_1", type: "slayerShot", caller: "A", players: ["B"] }],
       claims: [{ type: "Slayer", name: "A", timing: "day_1", target: "B", killed: true }],
     });
@@ -2394,20 +2147,14 @@ describe("buildFromDoc", () => {
   });
   test("Klutz claims require a healthy Klutz to choose good", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Klutz", "Imp", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Klutz"], B: ["Imp"], C: ["Chef"] } },
+      ...seated({ A: "Klutz", B: "Imp", C: "Chef" }),
       claims: [{ type: "Klutz", name: "A", timing: "night_2", chosen: "B" }],
     });
     expect(worlds).toEqual([]);
   });
   test("Klutz claims can be disabled by poisoning", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Klutz", "Imp", "Poisoner"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Klutz"], B: ["Imp"], C: ["Poisoner"] } },
+      ...seated({ A: "Klutz", B: "Imp", C: "Poisoner" }),
       claims: [{ type: "Klutz", name: "A", timing: "night_2", chosen: "B" }],
     });
     expect(worlds.length).toBeGreaterThan(0);
@@ -2415,10 +2162,7 @@ describe("buildFromDoc", () => {
   });
   test("day Slayer shots use the corresponding night poison state", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Slayer", "Imp", "Poisoner", "Chef"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Slayer"], B: ["Imp"], C: ["Poisoner"], D: ["Chef"] } },
+      ...seated({ A: "Slayer", B: "Imp", C: "Poisoner", D: "Chef" }),
       claims: [
         { type: "Chef", name: "D", timing: "night_1", count: 0 },
         { type: "Slayer", name: "A", timing: "day_1", target: "B", killed: false },
@@ -2438,10 +2182,7 @@ describe("buildFromDoc", () => {
   });
   test("Virgin execution can be triggered by Spy registration", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C"],
-      script: ["Virgin", "Spy", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Virgin"], B: ["Spy"], C: ["Imp"] } },
+      ...seated({ A: "Virgin", B: "Spy", C: "Imp" }),
       claims: [{ type: "Virgin", name: "A", timing: "day_1", nominator: "B", executed: true }],
     });
     expect(worlds).toHaveLength(1);
@@ -2460,10 +2201,7 @@ describe("buildFromDoc", () => {
   });
   test("Puzzlemaster drunking can coexist with a single Village Idiot", async () => {
     const worlds = await solve({
-      players: ["A", "B", "C", "D"],
-      script: ["Puzzlemaster", "Village Idiot", "Chef", "Imp"],
-      setup: "none",
-      roleConstraints: { possible: { A: ["Puzzlemaster"], B: ["Village Idiot"], C: ["Chef"], D: ["Imp"] } },
+      ...seated({ A: "Puzzlemaster", B: "Village Idiot", C: "Chef", D: "Imp" }),
       claims: [
         { type: "Puzzlemaster", name: "A" },
         { type: "Chef", name: "C", count: 1 },

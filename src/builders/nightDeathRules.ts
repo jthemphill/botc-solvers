@@ -3,7 +3,6 @@ import type { Bool, Game } from "../model/game";
 import { soberAndHealthy } from "../model/health";
 import type { Timing } from "../model/timing";
 import type { TimelineEventDoc } from "../schema/puzzleDoc";
-import type { LifeOption } from "./claimContext";
 import { applyGrandmotherSurvival, nightDeathSources, type SourceContext } from "./deathSources";
 import { demonKillProtectionAt, exorcistBlocks } from "./demonKill";
 import { applyDemonDeath } from "./demonPath";
@@ -11,7 +10,6 @@ import type { BuildDoc } from "./doc";
 import {
   constrainSources,
   constrainTargets,
-  deathsBeforeInfo,
   poChargedAt,
   poChoice,
   type DeathSource,
@@ -81,20 +79,4 @@ export function applyNightDeathSourceConstraints(game: Game, doc: BuildDoc, cont
     all.push(...kills);
   }
   return { kills: all, demonKills };
-}
-
-type Option = { readonly dead: ReadonlySet<string>; readonly conditions: readonly Bool[] };
-
-/** Returns each set of dead players that is possible when the characters get their information in this night. */
-export function infoLifeOptions(game: Game, doc: BuildDoc, timing: Timing, deaths: NightDeaths): readonly LifeOption[] {
-  const dead = doc.facts.deadBefore(timing);
-  let options: Option[] = [{ dead, conditions: [] }];
-  for (const [player, dies] of deathsBeforeInfo(game, deaths, timing)) {
-    if (dead.has(player)) continue;
-    options = options.flatMap((option) => [
-      { dead: option.dead, conditions: [...option.conditions, dies.not()] },
-      { dead: new Set([...option.dead, player]), conditions: [...option.conditions, dies] },
-    ]);
-  }
-  return options.map((option) => ({ dead: option.dead, activeIf: game.allOf(option.conditions) }));
 }

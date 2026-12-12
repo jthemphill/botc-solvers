@@ -1,39 +1,42 @@
 import { type Bool, Formula } from "./formula";
 import { CHARACTERS, alignmentOf, type Alignment, type CharacterName, type CharacterType } from "./characters";
 import { addMapValue } from "./keys";
-import { isTiming, timingOrder, type Timing } from "./timing";
+import { timingOrder, type Timing } from "./timing";
 import type { SatBackend, SatProblem } from "./sat";
 import { enumerateWorlds, type SolveReport } from "./solve";
-import { World, type CharacterChange, type ChoiceWitness, type TraceWitness } from "./world";
+import { makeWorld, type World, type CharacterChange, type ChoiceWitness, type TraceWitness } from "./world";
 
 export { Bool } from "./formula";
-export { World } from "./world";
+export type { World } from "./world";
 export type { SolveReport } from "./solve";
 
-const KEY_SEPARATOR = "\u0000";
+type ConditionKey =
+  | readonly ["drunk", Timing, string]
+  | readonly ["globalDrunk", string]
+  | readonly ["wakePrevented", string, Timing]
+  | readonly ["conditionalWake", string, CharacterName, Timing];
 
-/** One part of the key of a source list or a deferred variable. */
-type Key = readonly string[];
+type OverrideKey = readonly ["goodAt", Timing, string] | readonly ["roleActive", Timing, CharacterName];
+
+type SourceKey =
+  | ConditionKey
+  | OverrideKey
+  | readonly ["poison" | "poisonOverride" | "malfunction", Timing, string]
+  | readonly ["puzzlemasterDrunk" | "lleechHost", string]
+  | readonly ["pitHagDemon" | "poisonActive", Timing];
+
+type DeferredKey =
+  | ConditionKey
+  | OverrideKey
+  | readonly ["character", string, CharacterName, Timing, boolean]
+  | readonly ["ability" | "usedBefore", string, CharacterName, Timing]
+  | readonly ["chosen", string, CharacterName | undefined, string, Timing]
+  | readonly ["poisoned", Timing, string]
+  | readonly ["healthyBeforeOwn", Timing, string, "drunk" | "poison", ...number[]]
+  | readonly ["malfunctionCount", Timing, number, string];
 
 /** A change of character that occurs while `active` is true. */
-export type ActiveChange = CharacterChange & { readonly active: Bool };
-
-type ChangeGroup = { readonly timing: Timing; readonly changes: readonly ActiveChange[] };
-
-/** Returns the groups of each player. Each group holds the changes of one phase boundary, in time order. */
-function groupChanges(changes: readonly ActiveChange[]): Map<string, ChangeGroup[]> {
-  const byPlayer = new Map<string, Map<Timing, ActiveChange[]>>();
-  for (const change of changes) {
-    const groups = byPlayer.get(change.player) ?? new Map<Timing, ActiveChange[]>();
-    byPlayer.set(change.player, groups);
-    addMapValue(groups, change.timing, change);
-  }
-  const groupsOf = (groups: Map<Timing, ActiveChange[]>): ChangeGroup[] =>
-    [...groups]
-      .map(([timing, grouped]) => ({ timing, changes: grouped }))
-      .toSorted((left, right) => timingOrder(left.timing) - timingOrder(right.timing));
-  return new Map([...byPlayer].map(([player, groups]) => [player, groupsOf(groups)]));
-}
+type ActiveChange = CharacterChange & { readonly active: Bool };
 
 /**
  * One selection from a list of candidates.
@@ -54,14 +57,11 @@ export type ChoiceAction = {
 
 /** One use, gain, or loss of a character ability that occurs while `active` is true. */
 export type AbilityEvent = {
-  readonly kind: "use" | "gain" | "remove";
   readonly player: string;
   readonly role: CharacterName;
   readonly timing: Timing;
   readonly active: Bool;
-  /** The player keeps a gained ability while the player has this character. */
-  readonly source?: CharacterName;
-};
+} & ({ readonly kind: "use" | "remove" } | { readonly kind: "gain"; readonly source: CharacterName });
 
 /**
  * The game holds the initial character of each player and the facts that the rules add.
@@ -72,19 +72,19 @@ export class Game extends Formula {
   readonly script: readonly CharacterName[];
   readonly uniqueCharacters: boolean;
   readonly apparentRoles = new Map<string, CharacterName>();
-  readonly changes: ActiveChange[] = [];
-  private groups?: { readonly count: number; readonly byPlayer: Map<string, ChangeGroup[]> };
+  private readonly changes: ActiveChange[] = [];
+  private readonly changesByPlayer = new Map<string, Map<Timing, ActiveChange[]>>();
+  private readonly times = new Set<Timing>();
   readonly choiceActions: ChoiceAction[] = [];
   readonly abilityEvents: AbilityEvent[] = [];
 
   private readonly backend: SatBackend;
   private readonly actual = new Map<string, Bool>();
-  private readonly lists = new Map<string, Bool[]>();
+  private readonly lists = new Map<string, { key: SourceKey; values: Bool[] }>();
   private readonly named = new Map<string, Bool>();
   private readonly selections = new Map<string, ReadonlyMap<string, Bool>>();
-  private readonly hooks = new Set<string>();
-  private readonly pending: (() => void)[] = [];
-  private resolved = 0;
+  private readonly pending = new Map<string, () => void>();
+
   private problem: SatProblem | undefined;
   private finalizeMs = 0;
 
@@ -101,7 +101,8 @@ export class Game extends Formula {
     this.uniqueCharacters = options.uniqueCharacters ?? true;
     this.backend = options.backend;
     for (const player of players) {
-      for (const role of this.script) this.actual.set(player + KEY_SEPARATOR + role, this.newBool());
+      this.changesByPlayer.set(player, new Map());
+      for (const role of this.script) this.actual.set(player + "\0" + role, this.newBool());
       this.addExactly(
         this.script.map((role) => this.actualIs(player, role)),
         1,
@@ -130,7 +131,7 @@ export class Game extends Formula {
   /** Is true when the player has the character at the start. A character outside the script is never in play. */
   actualIs(player: string, role: CharacterName): Bool {
     if (!this.players.includes(player)) throw new Error(`Unknown player: ${player}`);
-    return this.actual.get(player + KEY_SEPARATOR + role) ?? this.constantBool(false);
+    return this.actual.get(player + "\0" + role) ?? this.constantBool(false);
   }
 
   fixActual(player: string, role: CharacterName): void {
@@ -167,46 +168,46 @@ export class Game extends Formula {
   }
 
   /** Adds one source to the list with this key. */
-  add(key: Key, source: Bool): void {
+  add(key: SourceKey, source: Bool): void {
     this.assertOpen();
-    const id = key.join(KEY_SEPARATOR);
-    const list = this.lists.get(id);
-    if (list === undefined) this.lists.set(id, [source]);
-    else list.push(source);
+    const id = JSON.stringify(key);
+    const list = this.lists.get(id) ?? { key, values: [] };
+    list.values.push(source);
+    this.lists.set(id, list);
   }
 
-  sources(key: Key): readonly Bool[] {
-    return this.lists.get(key.join(KEY_SEPARATOR)) ?? [];
-  }
-
-  /** Returns each key that starts with `kind` and has a source. */
-  keys(kind: string): string[][] {
-    return [...this.lists.keys()].map((id) => id.split(KEY_SEPARATOR)).filter((key) => key[0] === kind);
+  sources(key: SourceKey): readonly Bool[] {
+    return this.lists.get(JSON.stringify(key))?.values ?? [];
   }
 
   /** Returns the variable with this key. `finalize` makes the variable equal to the result of `define`. */
-  defer(key: Key, define: () => Bool): Bool {
-    const id = key.join(KEY_SEPARATOR);
-    let variable = this.named.get(id);
-    if (variable === undefined) {
-      const created = this.newBool();
-      this.named.set(id, (variable = created));
-      this.pending.push(() => this.equate(created, define()));
-    }
+  defer(key: DeferredKey, define: () => Bool): Bool {
+    const id = JSON.stringify(key);
+    const known = this.named.get(id);
+    if (known) return known;
+    const variable = this.newBool();
+    this.named.set(id, variable);
+    this.pending.set(id, () => this.equate(variable, define()));
     return variable;
   }
 
   /** Runs `run` in `finalize`. A key registers one time only. */
-  atFinalize(key: Key, run: () => void): void {
-    const id = key.join(KEY_SEPARATOR);
-    if (this.hooks.has(id)) return;
-    this.hooks.add(id);
-    this.pending.push(run);
+  atFinalize(key: readonly ["poisonLimit", Timing], run: () => void): void {
+    this.assertOpen();
+    this.pending.set(JSON.stringify(key), run);
+  }
+
+  /** Read all sources of this condition after the rules have added them. */
+  anySource(key: ConditionKey): Bool {
+    return this.defer(key, () => this.anyOf(this.sources(key)));
   }
 
   /** Returns the selection with this key. Makes the selection at the first use. */
-  selection(key: Key, make: () => ReadonlyMap<string, Bool>): ReadonlyMap<string, Bool> {
-    const id = key.join(KEY_SEPARATOR);
+  selection(
+    key: readonly ["redHerring", string] | readonly ["poisonerTargets", Timing],
+    make: () => ReadonlyMap<string, Bool>,
+  ): ReadonlyMap<string, Bool> {
+    const id = JSON.stringify(key);
     let selection = this.selections.get(id);
     if (selection === undefined) this.selections.set(id, (selection = make()));
     return selection;
@@ -216,14 +217,14 @@ export class Game extends Formula {
   characterAt(player: string, role: CharacterName, timing?: Timing, before = false): Bool {
     const initial = this.actualIs(player, role);
     if (timing === undefined || !this.has(role)) return initial;
-    return this.defer(["character", player, role, timing, String(before)], () => {
-      const limit = timingOrder(timing);
+    this.times.add(timing);
+    return this.defer(["character", player, role, timing, before], () => {
+      const limit = timingOrder(timing) - Number(before);
       let state = initial;
-      for (const group of this.changeGroups(player)) {
-        const order = timingOrder(group.timing);
-        if (before ? order >= limit : order > limit) continue;
-        const becomes = this.anyOf(group.changes.filter((change) => change.character === role).map(activeOf));
-        state = this.anyOf([becomes, this.allOf([state, this.anyOf(group.changes.map(activeOf)).not()])]);
+      for (const [when, changes] of this.changesByPlayer.get(player) ?? []) {
+        if (timingOrder(when) > limit) break;
+        const becomes = this.anyOf(changes.filter((change) => change.character === role).map(activeOf));
+        state = this.anyOf([becomes, this.allOf([state, this.anyOf(changes.map(activeOf)).not()])]);
       }
       return state;
     });
@@ -235,9 +236,15 @@ export class Game extends Formula {
   }
 
   /** Replaces the character of the player at the phase boundary. The player keeps the alignment. */
-  replaceCharacter(player: string, character: CharacterName, timing: Timing, active = this.constantBool(true)): void {
+  replaceCharacter(
+    player: string,
+    character: CharacterName,
+    timing: Timing,
+    active = this.constantBool(true),
+    rule = "character-change",
+  ): void {
     this.assertOpen();
-    this.changes.push({ player, character, timing, active, rule: "character-change" });
+    this.changes.push({ player, character, timing, active, rule });
   }
 
   /** Is true when no change gives the player a different character in the interval. */
@@ -253,7 +260,7 @@ export class Game extends Formula {
   }
 
   isGoodAt(player: string, timing: Timing): Bool {
-    const key = ["goodAt", timing, player];
+    const key = ["goodAt", timing, player] as const;
     return this.defer(key, () => this.sources(key)[0] ?? this.isGood(player));
   }
 
@@ -286,8 +293,11 @@ export class Game extends Formula {
   finalize(): SatProblem {
     if (this.problem !== undefined) return this.problem;
     const started = performance.now();
+    this.prepareChanges();
     this.resolvePending();
-    this.completeTrace();
+    // A deferred rule can add a time. Complete each snapshot before the solver runs.
+    for (const timing of this.times)
+      for (const player of this.players) for (const role of this.script) this.characterAt(player, role, timing);
     this.resolvePending();
     this.problem = this.seal();
     this.finalizeMs = performance.now() - started;
@@ -314,38 +324,27 @@ export class Game extends Formula {
   }
 
   private resolvePending(): void {
-    for (; this.resolved < this.pending.length; this.resolved += 1) this.pending[this.resolved]?.();
+    // The iterator also visits rules that another rule adds.
+    for (const resolve of this.pending.values()) resolve();
+    this.pending.clear();
   }
 
-  /** Returns the changes of one player. Each group holds the changes of one phase boundary, in time order. */
-  private changeGroups(player: string): readonly ChangeGroup[] {
-    // A new change makes the stored groups incorrect.
-    if (this.groups?.count !== this.changes.length)
-      this.groups = { count: this.changes.length, byPlayer: groupChanges(this.changes) };
-    return this.groups.byPlayer.get(player) ?? [];
-  }
-
-  /** Makes a full snapshot for each phase boundary in use. One boundary gives a player at most one character. */
-  private completeTrace(): void {
-    for (const timing of this.traceTimings())
-      for (const player of this.players) for (const role of this.script) this.characterAt(player, role, timing);
-    for (const player of this.players)
-      for (const { changes } of this.changeGroups(player)) {
-        const characters = [...new Set(changes.map((change) => change.character))];
+  /** Group changes at each phase boundary. Each group gives the player at most one character. */
+  private prepareChanges(): void {
+    for (const change of this.changes.toSorted((a, b) => timingOrder(a.timing) - timingOrder(b.timing))) {
+      const groups = this.changesByPlayer.get(change.player);
+      if (!groups) throw new Error(`Unknown player: ${change.player}`);
+      addMapValue(groups, change.timing, change);
+      this.times.add(change.timing);
+    }
+    for (const groups of this.changesByPlayer.values())
+      for (const changes of groups.values()) {
+        const roles = new Set(changes.map((change) => change.character));
         this.addAtMost(
-          characters.map((role) => this.anyOf(changes.filter((change) => change.character === role).map(activeOf))),
+          [...roles].map((role) => this.anyOf(changes.filter((c) => c.character === role).map(activeOf))),
           1,
         );
       }
-  }
-
-  private traceTimings(): Timing[] {
-    const queried = [...this.named.keys()]
-      .map((id) => id.split(KEY_SEPARATOR))
-      .flatMap((key) => (key[0] === "character" && key[3] !== undefined ? [key[3]] : []));
-    return [...new Set([...queried, ...this.changes.map((change) => change.timing)])]
-      .filter(isTiming)
-      .toSorted((left, right) => timingOrder(left) - timingOrder(right));
   }
 
   private decode(model: ReadonlySet<number>): World {
@@ -360,21 +359,24 @@ export class Game extends Formula {
           return [player, character];
         }),
       );
-    const affected = (kinds: readonly string[]): Map<string, Set<string>> => {
-      const byTiming = new Map<string, Set<string>>();
-      for (const [, timing = "", player = ""] of kinds.flatMap((kind) => this.keys(kind))) {
-        const players = byTiming.get(timing) ?? new Set<string>();
-        byTiming.set(timing, players);
-        if (kinds.some((kind) => this.sources([kind, timing, player]).some(holds))) players.add(player);
-      }
-      return byTiming;
-    };
+    const poisonedByTiming = new Map<Timing, Set<string>>();
+    const drunkByTiming = new Map<Timing, Set<string>>();
+    for (const { key, values } of this.lists.values()) {
+      const [kind, timing, player] = key;
+      if (kind !== "drunk" && kind !== "poison" && kind !== "poisonOverride") continue;
+      const affected = kind === "drunk" ? drunkByTiming : poisonedByTiming;
+      const players = affected.get(timing) ?? new Set<string>();
+      if (values.some(holds)) players.add(player);
+      affected.set(timing, players);
+    }
+    const actual = characters();
+    const times = [...this.times].toSorted((a, b) => timingOrder(a) - timingOrder(b));
     const trace: TraceWitness = {
-      initial: Object.fromEntries(characters()),
+      initial: Object.fromEntries(actual),
       transitions: this.changes
         .filter((change) => holds(change.active))
         .map(({ player, character, timing, rule }) => ({ player, character, timing, rule })),
-      snapshots: this.traceTimings().map((timing) => ({ timing, characters: Object.fromEntries(characters(timing)) })),
+      snapshots: times.map((timing) => ({ timing, characters: Object.fromEntries(characters(timing)) })),
     };
     const actions: ChoiceWitness[] = this.choiceActions.map((action) => ({
       rule: action.rule,
@@ -386,12 +388,12 @@ export class Game extends Formula {
       candidates: [...action.choices.keys()],
       selected: [...action.choices].filter(([, chosen]) => holds(chosen)).map(([candidate]) => candidate),
     }));
-    return new World({
-      actual: characters(),
+    return makeWorld({
+      actual,
       apparent: new Map(this.apparentRoles),
-      poisonedByTiming: affected(["poison", "poisonOverride"]),
+      poisonedByTiming,
       drunk: new Set(this.players.filter((player) => this.sources(["globalDrunk", player]).some(holds))),
-      drunkByTiming: affected(["drunk"]),
+      drunkByTiming,
       trace,
       actions,
     });

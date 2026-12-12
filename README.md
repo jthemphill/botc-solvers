@@ -95,7 +95,11 @@ to the enumerated worlds.
   claim summaries, and the browser test helpers read it.
 - `src/components`, `src/state`, and `src/worker` are the studio, its document updates, and the solver worker.
 
-`bun run lint` runs oxlint with type-aware rules and with limits on function size and complexity. `bun run knip`
-finds unused files, exports, and dependencies.
+`bun run lint` checks types, function size, complexity and unused suppressions. Oxlint
+[checks exhaustive switches](https://oxc.rs/docs/guide/usage/linter/rules/typescript/switch-exhaustiveness-check)
+and [restricts imports](https://oxc.rs/docs/guide/usage/linter/rules/eslint/no-restricted-imports) so the model,
+DSL, builders and schema stay independent of the UI, worker and puzzle fixtures. These checks follow
+[OpenAI’s guidance on enforcing architectural boundaries](https://openai.com/index/harness-engineering/).
+`bun run knip` finds unused files, exports and dependencies.
 
 [SAT optimization benchmark and per-puzzle results](docs/sat-benchmark.md).

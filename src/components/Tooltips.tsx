@@ -5,7 +5,8 @@ import type { Claim, PuzzleDoc } from "../schema/puzzleDoc";
 import { canonicalRoleName } from "../state/scriptRoles";
 import { CharacterArt, characterColor } from "./CharacterArt";
 import { PlayerReports } from "./PuzzlePreview";
-import { timelineEventAction, timingLabel } from "./claimSummary";
+import { timelineEventAction } from "./timelineEvents";
+import { timingLabel } from "./claimSummary";
 import abilityText from "./abilityText.json";
 import styles from "./Tooltips.module.css";
 
