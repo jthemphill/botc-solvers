@@ -110,8 +110,11 @@ test("adds later reports in the same player card without changing the original r
   );
   const row = page.locator(".roster-row").first();
   await row.getByLabel("Count", { exact: true }).fill("1");
-  await row.getByText("Add another report", { exact: true }).click();
-  await row.getByLabel("Claim type", { exact: true }).fill("Empath");
+  const summary = row.getByText("Add another report", { exact: true });
+  await summary.click();
+  const claimType = row.getByRole("combobox", { name: "Claim type", exact: true });
+  expect((await claimType.boundingBox())!.width).toBeCloseTo((await summary.boundingBox())!.width, 0);
+  await claimType.fill("Empath");
   await row.getByRole("button", { name: "+ Add claim", exact: true }).click();
   await row.getByLabel("Count", { exact: true }).last().fill("2");
   await row.getByLabel("Timing", { exact: true }).last().selectOption("night_2");
